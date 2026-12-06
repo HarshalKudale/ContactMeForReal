@@ -4,6 +4,7 @@
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-12-01",
 	"upload_source_maps": true,
+	"keep_vars": true,
 	"observability": {
 		"enabled": true
 	},
@@ -26,9 +27,6 @@
 		}
 	],
 	"vars": {
-		"ACCESS_TEAM_DOMAIN": "",
-		"ACCESS_AUD": "",
-		"CF_ACCOUNT_ID": "",
 		"DEFAULT_RETENTION_DAYS": "90"
 	}
 }

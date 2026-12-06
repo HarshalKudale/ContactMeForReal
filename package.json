@@ -8,16 +8,7 @@
   "cloudflare": {
     "bindings": {
       "ADMIN_PASSWORD": {
-        "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. You connect your Cloudflare account later, from the dashboard. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead (set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`)."
-      },
-      "ACCESS_TEAM_DOMAIN": {
-        "description": "Optional. Your Zero Trust team domain, e.g. `acme.cloudflareaccess.com`. When set together with `ACCESS_AUD`, the dashboard accepts only requests carrying a valid Cloudflare Access JWT."
-      },
-      "ACCESS_AUD": {
-        "description": "Optional. The Application Audience (AUD) tag of the Access application protecting this Worker's dashboard."
-      },
-      "CF_ACCOUNT_ID": {
-        "description": "Optional. Only needed if your API token can see several accounts. Leave empty to auto-detect."
+        "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. You connect your Cloudflare account later, from the dashboard. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead."
       },
       "DEFAULT_RETENTION_DAYS": {
         "description": "How many days message records are kept before the nightly purge deletes them (0 = keep forever)."

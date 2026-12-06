@@ -37,7 +37,7 @@ service, no third party and no SaaS in the middle.
    | --- | --- |
    | `ADMIN_PASSWORD` | Dashboard password (≥ 12 chars). The dashboard **refuses to open** without a real one — a fresh `workers.dev` URL is public. |
 
-   It also exposes `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` (see [Zero Trust](#gate-the-dashboard-with-zero-trust)) and `DEFAULT_RETENTION_DAYS`.
+   It also exposes `DEFAULT_RETENTION_DAYS` (default 90). Optional settings such as Zero Trust are added afterwards as Worker variables — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    D1 is provisioned and migrated automatically. Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
 2. Open your Worker URL and sign in with the admin password.
 3. **Connect Cloudflare** (*Settings → Cloudflare connection*, optional but recommended): create an API token at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read** and **Zone › Email Sending › Read**, and paste it in. It's checked against Cloudflare and stored in the Worker's D1 database, and it lets the dashboard list and add your verified addresses and sending domains. Without it you type them by hand. (Advanced: a `CF_API_TOKEN` Worker secret works too and takes precedence.)
@@ -104,7 +104,7 @@ Dashboard: constant-time password check, HMAC-signed `HttpOnly; Secure; SameSite
 
 1. Zero Trust → Access → Applications → **Self-hosted**, add your Worker's hostname with an *Allow* policy for you. Copy the **AUD tag**.
 2. Add a second application for `YOUR-WORKER.workers.dev/v1` with a **Bypass** policy, so your forms keep working.
-3. Set the Worker variables `ACCESS_TEAM_DOMAIN` (e.g. `acme.cloudflareaccess.com`) and `ACCESS_AUD`.
+3. In the Worker's *Settings → Variables and Secrets*, add the variables `ACCESS_TEAM_DOMAIN` (e.g. `acme.cloudflareaccess.com`) and `ACCESS_AUD`. They survive redeploys (`keep_vars`).
 
 When both are set the Worker verifies the Access JWT's signature, issuer, audience and expiry on every admin request, and password login is disabled.
 
