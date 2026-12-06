@@ -25,14 +25,14 @@ interface Found { account: { name: string | null }; domains: number; addresses: 
 /** The two permissions the token needs, as they appear in Cloudflare's form. `flag` marks the one that's missing. */
 function Permissions({ flag }: { flag?: "zone" | "routing" }) {
   const rows = [
-    { id: "routing", scope: "Account", item: "Email Routing Addresses", level: "Edit", where: "Your account" },
-    { id: "zone", scope: "Zone", item: "Zone", level: "Read", where: "All zones" },
+    { id: "routing", start: "Start with an Account policy", scope: "Account", item: "Email Routing Addresses", level: "Edit", where: "Your account" },
+    { id: "zone", start: "Then add another policy → Zone", scope: "Zone", item: "Zone", level: "Read", where: "All zones" },
   ] as const;
   return (
     <div className="space-y-2">
       {rows.map((r, i) => (
         <div key={r.id} className={cn("rounded-lg border p-3", flag === r.id && "border-destructive bg-destructive/5")}>
-          <div className="mb-2 text-xs font-medium text-muted-foreground">Policy {i + 1}{flag === r.id && <span className="ml-2 text-destructive">← missing or wrong</span>}</div>
+          <div className="mb-2 text-xs font-medium text-muted-foreground">Policy {i + 1} · {r.start}{flag === r.id && <span className="ml-2 text-destructive">← missing or wrong</span>}</div>
           <div className="flex flex-wrap items-center gap-1.5 text-sm">
             {[r.scope, r.item, r.level].map((t, k) => <span key={k} className="rounded-md border bg-muted px-2 py-0.5 font-medium">{t}</span>)}
             <span className="px-1 text-muted-foreground">for</span>
@@ -91,6 +91,7 @@ export default function ConnectPage() {
                     <li>Click <b>Open API Tokens</b> below</li>
                     <li>Click <b>Create Token</b></li>
                     <li>Choose <b>Create Custom Token</b> (or start from scratch)</li>
+                    <li>Ignore <b>Start with a User policy</b></li>
                   </ol>
                 )}
                 {step === 0 && <Button asChild><a href={TOKENS_URL} target="_blank" rel="noreferrer">Open API Tokens <ExternalLink /></a></Button>}
