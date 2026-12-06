@@ -1,0 +1,90 @@
+{
+  "name": "contactmeforreal",
+  "version": "0.1.0",
+  "description": "Self-hosted contact-form → verified-inbox relay for Cloudflare Workers. D1 storage, per-mapping security, analytics dashboard.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "cloudflare": {
+    "label": "ContactMeForReal",
+    "products": [
+      "Workers",
+      "D1",
+      "Email Service"
+    ],
+    "categories": [
+      "email"
+    ],
+    "bindings": {
+      "ADMIN_PASSWORD": {
+        "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead (set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`)."
+      },
+      "CF_API_TOKEN": {
+        "description": "Cloudflare API token so the dashboard can list your verified destination addresses and sending domains. [Create one](https://dash.cloudflare.com/profile/api-tokens) with: **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read** (all zones). Optional but recommended: without it you must type receiver addresses by hand."
+      },
+      "ACCESS_TEAM_DOMAIN": {
+        "description": "Optional. Your Zero Trust team domain, e.g. `acme.cloudflareaccess.com`. When set together with `ACCESS_AUD`, the dashboard accepts only requests carrying a valid Cloudflare Access JWT."
+      },
+      "ACCESS_AUD": {
+        "description": "Optional. The Application Audience (AUD) tag of the Access application protecting this Worker's dashboard."
+      },
+      "CF_ACCOUNT_ID": {
+        "description": "Optional. Only needed if your API token can see several accounts. Leave empty to auto-detect."
+      },
+      "DEFAULT_RETENTION_DAYS": {
+        "description": "How many days message records are kept before the nightly purge deletes them (0 = keep forever)."
+      }
+    }
+  },
+  "scripts": {
+    "dev": "npm run db:migrate:local && concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite\"",
+    "dev:worker": "wrangler dev --port 8787",
+    "dev:web": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --noEmit",
+    "check": "npm run typecheck && npm run build && wrangler deploy --dry-run",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrate:remote && wrangler deploy",
+    "test": "vitest run",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@tanstack/react-query": "^5.108.5",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "hono": "^4.13.23",
+    "input-otp": "^1.5.0",
+    "lucide-react": "^1.88.0",
+    "next-themes": "^0.4.6",
+    "radix-ui": "^1.8.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^3.8.0",
+    "shadcn": "^4.24.1",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3",
+    "tw-animate-css": "^1.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261201.1": true
+  }
+}

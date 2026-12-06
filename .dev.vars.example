@@ -1,0 +1,5 @@
+# Dashboard password (min 12 characters). Generate: openssl rand -base64 18
+ADMIN_PASSWORD=
+
+# Cloudflare API token: Account > Email Routing Addresses > Edit, Zone > Zone > Read, Zone > Email Sending > Read
+CF_API_TOKEN=
