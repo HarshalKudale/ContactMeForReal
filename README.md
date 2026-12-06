@@ -31,18 +31,19 @@ service, no third party and no SaaS in the middle.
 
 ## Deploy
 
-1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database and asks for two secrets:
+1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database and asks for one secret:
 
    | Secret | Purpose |
    | --- | --- |
    | `ADMIN_PASSWORD` | Dashboard password (≥ 12 chars). The dashboard **refuses to open** without a real one — a fresh `workers.dev` URL is public. |
-   | `CF_API_TOKEN` | Lets the dashboard list your verified addresses and sending domains. Create at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read**. Optional — without it you type addresses by hand. |
 
    It also exposes `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` (see [Zero Trust](#gate-the-dashboard-with-zero-trust)) and `DEFAULT_RETENTION_DAYS`.
    D1 is provisioned and migrated automatically. Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
-2. **Onboard a sending domain** (once): *Compute → Email Service → Email Sending → Onboard Domain*.
-3. **Verify a receiving address** (once): *Email Service → Email Routing → Destination addresses* — or add it from the dashboard's **Verified emails** page.
-4. Open your Worker URL, sign in, and the wizard walks you through your first mapping.
+2. Open your Worker URL and sign in with the admin password.
+3. **Connect Cloudflare** (*Settings → Cloudflare connection*, optional but recommended): create an API token at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read** and **Zone › Email Sending › Read**, and paste it in. It's checked against Cloudflare and stored in the Worker's D1 database, and it lets the dashboard list and add your verified addresses and sending domains. Without it you type them by hand. (Advanced: a `CF_API_TOKEN` Worker secret works too and takes precedence.)
+4. **Onboard a sending domain** (once): *Compute → Email Service → Email Sending → Onboard Domain*.
+5. **Verify a receiving address** (once): *Email Service → Email Routing → Destination addresses* — or add it from the dashboard's **Verified emails** page once Cloudflare is connected.
+6. The wizard walks you through your first mapping.
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid — this template deliberately only ever sends to the receiver you confirmed.
 

@@ -20,11 +20,72 @@ interface CfEnvelope<T> {
   result_info?: { page: number; total_pages: number };
 }
 
+// ---- token: optional CF_API_TOKEN secret, else the one connected from the dashboard (D1) ----
+
+const TOKEN_KEY = "cf_api_token";
+
+/** True for a real-looking secret value ("none"/blank placeholders from the deploy form don't count). */
+function usableToken(t: string | undefined): t is string {
+  return !!t && t.trim().length > 8;
+}
+
+let tokenCache: { at: number; token: string | null } | null = null;
+
+export type TokenSource = "env" | "dashboard" | null;
+
+async function resolveToken(env: Env): Promise<{ token: string | null; source: TokenSource }> {
+  if (usableToken(env.CF_API_TOKEN)) return { token: env.CF_API_TOKEN.trim(), source: "env" };
+  // Very short TTL: another isolate may have connected/disconnected since we last looked.
+  if (!tokenCache || Date.now() - tokenCache.at > 5_000) {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(TOKEN_KEY).first<{ value: string }>();
+    tokenCache = { at: Date.now(), token: row?.value ?? null };
+  }
+  return tokenCache.token ? { token: tokenCache.token, source: "dashboard" } : { token: null, source: null };
+}
+
+export async function tokenSource(env: Env): Promise<TokenSource> {
+  return (await resolveToken(env)).source;
+}
+
+export async function tokenConfigured(env: Env): Promise<boolean> {
+  return (await tokenSource(env)) !== null;
+}
+
+export async function saveToken(env: Env, token: string): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+  )
+    .bind(TOKEN_KEY, token, Date.now())
+    .run();
+  bustCaches();
+}
+
+export async function clearToken(env: Env): Promise<void> {
+  await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(TOKEN_KEY).run();
+  bustCaches();
+}
+
+/**
+ * Check a candidate token before saving it: it must see an account and be allowed to list
+ * Email Routing destination addresses. Returns the account it resolved to.
+ */
+export async function validateToken(env: Env, token: string): Promise<{ id: string; name: string | null }> {
+  const probe = { ...env, CF_API_TOKEN: token, CF_ACCOUNT_ID: env.CF_ACCOUNT_ID } as Env;
+  try {
+    const account = await resolveAccount(probe);
+    await cf(probe, `/accounts/${account.id}/email/routing/addresses?per_page=1`);
+    return account;
+  } finally {
+    bustCaches(); // the probe filled the zone/account caches with the candidate token's view
+  }
+}
+
 async function cf<T>(env: Env, path: string, init?: RequestInit): Promise<CfEnvelope<T>> {
-  if (!env.CF_API_TOKEN) throw new CfApiError("CF_API_TOKEN is not configured", 400);
+  const { token } = await resolveToken(env);
+  if (!token) throw new CfApiError("No Cloudflare API token connected. Connect your account in Settings.", 400);
   const res = await fetch(API + path, {
     ...init,
-    headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   let body: CfEnvelope<T> | null = null;
   try {
@@ -37,10 +98,6 @@ async function cf<T>(env: Env, path: string, init?: RequestInit): Promise<CfEnve
     throw new CfApiError(e?.message ?? `Cloudflare API error (${res.status})`, res.status, e?.code);
   }
   return body;
-}
-
-export function tokenConfigured(env: Env): boolean {
-  return !!env.CF_API_TOKEN && env.CF_API_TOKEN.length > 8;
 }
 
 interface Zone {
@@ -77,7 +134,7 @@ export async function resolveAccount(env: Env): Promise<{ id: string; name: stri
   }
   const r = await cf<{ id: string; name: string }[]>(env, "/accounts?per_page=5");
   if (r.result.length === 1) return (accountCache = { id: r.result[0].id, name: r.result[0].name });
-  if (r.result.length === 0) throw new CfApiError("The API token cannot see any account. Set CF_ACCOUNT_ID.", 400);
+  if (r.result.length === 0) throw new CfApiError("The API token cannot see any account. Set the CF_ACCOUNT_ID variable.", 400);
   throw new CfApiError("The API token can see several accounts. Set the CF_ACCOUNT_ID variable.", 400);
 }
 
@@ -152,4 +209,5 @@ export function bustCaches(): void {
   zonesCache = null;
   domainsCache = null;
   accountCache = null;
+  tokenCache = null;
 }

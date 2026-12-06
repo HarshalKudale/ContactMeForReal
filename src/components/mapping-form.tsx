@@ -141,7 +141,7 @@ export function SenderSection({ d, set }: SectionProps) {
             <AlertDescription>The sender domain must be onboarded under Compute → Email Service → Email Sending. If yours isn't listed, pick or type it anyway — the test email in the last step confirms it works.{" "}
               <a className="inline-flex items-center gap-0.5 underline" href="https://dash.cloudflare.com/?to=/:account/email-service/sending" target="_blank" rel="noreferrer">Open Cloudflare <ExternalLink className="size-3" /></a></AlertDescription></Alert>
         )}
-        {!isLoading && !data?.configured && <FieldDescription>No API token configured — type the domain you onboarded to Email Sending.</FieldDescription>}
+        {!isLoading && !data?.configured && <FieldDescription>Cloudflare isn't connected (Settings) — type the domain you onboarded to Email Sending.</FieldDescription>}
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>

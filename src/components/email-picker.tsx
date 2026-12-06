@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Check, ChevronsUpDown, ExternalLink, Loader2, MailPlus, RefreshCw, ShieldCheck, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,7 +16,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Picks the receiver from the account's verified destination addresses, and lets the user add a new one
- * (Cloudflare then emails a verification link). Falls back to a plain input if no API token is configured.
+ * (Cloudflare then emails a verification link). Falls back to a plain input if Cloudflare is not connected.
  */
 export function EmailPicker({ value, onChange, id }: { value: string; onChange: (v: string) => void; id?: string }) {
   const { data, isLoading, isFetching, error, refetch } = useDestinations();
@@ -30,9 +31,9 @@ export function EmailPicker({ value, onChange, id }: { value: string; onChange: 
         <Input id={id} type="email" placeholder="you@example.com" value={value} onChange={(e) => onChange(e.target.value.trim())} />
         <Alert>
           <ShieldCheck />
-          <AlertTitle>{error ? "Couldn't load your verified addresses" : "No Cloudflare API token configured"}</AlertTitle>
+          <AlertTitle>{error ? "Couldn't load your verified addresses" : "Cloudflare isn't connected yet"}</AlertTitle>
           <AlertDescription>
-            {error ? (error as Error).message : "Add a CF_API_TOKEN secret to pick from your verified addresses. Until then, enter the address by hand — it must already be verified in Email Routing → Destination addresses, or sending will fail."}
+            {error ? (error as Error).message : <><Link className="underline" to="/settings">Connect Cloudflare in Settings</Link> to pick from your verified addresses. Until then, enter the address by hand — it must already be verified in Email Routing → Destination addresses, or sending will fail.</>}
           </AlertDescription>
         </Alert>
       </div>

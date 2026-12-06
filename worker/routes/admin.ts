@@ -69,7 +69,8 @@ admin.get("/instance", async (c) => {
   const env = c.env;
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM mappings").first<{ n: number }>();
   let account: { id: string; name: string | null } | null = null;
-  if (cfApi.tokenConfigured(env) || env.CF_ACCOUNT_ID) {
+  const source = await cfApi.tokenSource(env);
+  if (source || env.CF_ACCOUNT_ID) {
     try {
       account = await cfApi.resolveAccount(env);
     } catch {
@@ -80,7 +81,7 @@ admin.get("/instance", async (c) => {
     auth_mode: authMode(env) === "access" ? "access" : "password",
     base_url: new URL(c.req.url).origin,
     default_retention_days: Number(env.DEFAULT_RETENTION_DAYS ?? 90) || 0,
-    cloudflare: { token_configured: cfApi.tokenConfigured(env), account_id: account?.id ?? null, account_name: account?.name ?? null },
+    cloudflare: { token_configured: source !== null, token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
     mappings: count?.n ?? 0,
   };
   return c.json({ ok: true, instance: info, version: VERSION });
@@ -100,7 +101,7 @@ function cfError(c: Parameters<typeof err>[0], e: unknown) {
 }
 
 admin.get("/cloudflare/destinations", async (c) => {
-  if (!cfApi.tokenConfigured(c.env)) return c.json({ ok: true, configured: false, addresses: [] });
+  if (!(await cfApi.tokenConfigured(c.env))) return c.json({ ok: true, configured: false, addresses: [] });
   try {
     const list = await cfApi.listDestinations(c.env);
     const used = (await c.env.DB.prepare("SELECT receiver_email, name FROM mappings").all<{ receiver_email: string; name: string }>()).results;
@@ -133,13 +134,39 @@ admin.delete("/cloudflare/destinations/:id", async (c) => {
 });
 
 admin.get("/cloudflare/domains", async (c) => {
-  if (!cfApi.tokenConfigured(c.env)) return c.json({ ok: true, configured: false, domains: [], zones: [] });
+  if (!(await cfApi.tokenConfigured(c.env))) return c.json({ ok: true, configured: false, domains: [], zones: [] });
   try {
     const [domains, zones] = await Promise.all([cfApi.listSendingDomains(c.env), cfApi.listZoneNames(c.env)]);
     return c.json({ ok: true, configured: true, domains, zones });
   } catch (e) {
     return cfError(c, e);
   }
+});
+
+// Connect / disconnect the Cloudflare account from the dashboard (instead of a deploy-time secret).
+admin.put("/cloudflare/token", async (c) => {
+  if ((await cfApi.tokenSource(c.env)) === "env") {
+    return err(c, 409, "token_from_secret", "A CF_API_TOKEN secret is set on this Worker and takes precedence. Remove it first to manage the token here.");
+  }
+  const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (token.length < 20 || token.length > 200 || /\s/.test(token)) return err(c, 400, "invalid_token", "That doesn't look like a Cloudflare API token", "token");
+  try {
+    const account = await cfApi.validateToken(c.env, token);
+    await cfApi.saveToken(c.env, token);
+    return c.json({ ok: true, account });
+  } catch (e) {
+    if (e instanceof CfApiError && (e.status === 400 || e.status === 401 || e.status === 403)) {
+      return err(c, 400, "token_rejected", "Cloudflare rejected this token. Check it is copied in full, is active, and has Account › Email Routing Addresses › Edit and Zone › Zone › Read.", "token");
+    }
+    return cfError(c, e);
+  }
+});
+
+admin.delete("/cloudflare/token", async (c) => {
+  if ((await cfApi.tokenSource(c.env)) === "env") return err(c, 409, "token_from_secret", "The token comes from a Worker secret; remove it with `wrangler secret delete CF_API_TOKEN`.");
+  await cfApi.clearToken(c.env);
+  return c.json({ ok: true });
 });
 
 admin.post("/cloudflare/refresh", async (c) => {

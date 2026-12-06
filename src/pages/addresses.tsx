@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { AlertTriangle, ExternalLink, Loader2, MailPlus, RefreshCw, ShieldCheck, Clock, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -28,8 +29,8 @@ export default function Addresses() {
         actions={<Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}><RefreshCw className={cn(isFetching && "animate-spin")} /> Refresh</Button>}
       />
       {!isLoading && !data?.configured && (
-        <Alert><AlertTriangle /><AlertTitle>No Cloudflare API token configured</AlertTitle>
-          <AlertDescription>Add a <code>CF_API_TOKEN</code> secret (permissions: Account › Email Routing Addresses › Edit, Zone › Zone › Read, Zone › Email Sending › Read) to manage addresses here. You can also manage them in{" "}
+        <Alert><AlertTriangle /><AlertTitle>Cloudflare isn't connected yet</AlertTitle>
+          <AlertDescription><Link className="underline" to="/settings">Connect your Cloudflare account in Settings</Link> to list and add verified addresses here. You can also manage them in{" "}
             <a className="inline-flex items-center gap-0.5 underline" href="https://dash.cloudflare.com/?to=/:account/email-service/routing" target="_blank" rel="noreferrer">Cloudflare <ExternalLink className="size-3" /></a>.</AlertDescription></Alert>
       )}
       {error && <Alert variant="destructive"><AlertTriangle /><AlertTitle>Couldn't load addresses</AlertTitle><AlertDescription>{(error as Error).message}</AlertDescription></Alert>}
