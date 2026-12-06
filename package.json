@@ -6,15 +6,6 @@
   "type": "module",
   "license": "MIT",
   "cloudflare": {
-    "label": "ContactMeForReal",
-    "products": [
-      "Workers",
-      "D1",
-      "Email Service"
-    ],
-    "categories": [
-      "email"
-    ],
     "bindings": {
       "ADMIN_PASSWORD": {
         "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead (set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`)."
