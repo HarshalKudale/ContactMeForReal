@@ -4,6 +4,7 @@
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-12-01",
 	"upload_source_maps": true,
+	"rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
 	"keep_vars": true,
 	"observability": {
 		"enabled": true
@@ -17,8 +18,7 @@
 	"d1_databases": [
 		{
 			"binding": "DB",
-			"database_name": "contactmeforreal-db",
-			"database_id": "6c1f7a52-3d0e-4b8a-9a41-2f5e8c7d1b90"
+			"database_name": "contactmeforreal-db"
 		}
 	],
 	"send_email": [

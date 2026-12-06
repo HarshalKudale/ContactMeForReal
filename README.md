@@ -38,7 +38,7 @@ service, no third party and no SaaS in the middle.
    | `ADMIN_PASSWORD` | Dashboard password (≥ 12 chars). The dashboard **refuses to open** without a real one — a fresh `workers.dev` URL is public. |
 
    That is the only input. Everything else is set up from the dashboard (retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
-   D1 is provisioned and migrated automatically. Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
+   The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
 2. Open your Worker URL and sign in. The **Setup** page walks you through the rest and detects each step from your Cloudflare account:
    1. **Connect Cloudflare** (optional but recommended): create an API token at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read** and **Zone › Email Sending › Read**, and paste it in. It's checked against Cloudflare and stored in the Worker's D1 database. Without it you type domains and addresses by hand. (Advanced: a `CF_API_TOKEN` Worker secret works too and takes precedence.)
    2. **Onboard a sending domain** (once, in Cloudflare): *Compute → Email Service → Email Sending → Onboard Domain*. The page shows it as done once it's active.

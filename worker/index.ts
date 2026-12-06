@@ -3,6 +3,7 @@ import type { Env } from "./env";
 import { admin } from "./routes/admin";
 import { ingest } from "./routes/ingest";
 import { retentionPurge } from "./maintenance";
+import { ensureSchema } from "./schema";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -30,11 +31,18 @@ function isApiPath(pathname: string): boolean {
 }
 
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     if (!isApiPath(new URL(request.url).pathname)) return env.ASSETS.fetch(request);
+    try {
+      await ensureSchema(env);
+    } catch (e) {
+      console.error("schema setup failed", e);
+      return Response.json({ ok: false, error: { code: "database_unavailable", message: "The database is not ready. Check the D1 binding named DB." } }, { status: 503 });
+    }
     return app.fetch(request, env, ctx);
   },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    await ensureSchema(env);
     ctx.waitUntil(retentionPurge(env));
   },
 } satisfies ExportedHandler<Env>;

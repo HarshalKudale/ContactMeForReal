@@ -21,7 +21,7 @@
     "check": "npm run typecheck && npm run build && wrangler deploy --dry-run",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
-    "deploy": "npm run db:migrate:remote && wrangler deploy",
+    "deploy": "wrangler deploy",
     "test": "vitest run",
     "cf-typegen": "wrangler types"
   },
