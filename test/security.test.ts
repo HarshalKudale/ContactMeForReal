@@ -3,8 +3,6 @@ import { applyFilters, isEmail, normalizeFilters } from "../worker/filters";
 import { normalizeOrigin, originAllowed } from "../worker/origins";
 import { cleanLine, cleanText, parsePayload, PayloadError, stripTags } from "../worker/payload";
 import { composeSubmission, escapeHtml, renderSubject } from "../worker/mail";
-import { authMode, passwordProblem } from "../worker/auth";
-import type { Env } from "../worker/env";
 import type { Mapping } from "../shared/types";
 import { DEFAULT_FILTERS } from "../shared/types";
 
@@ -118,17 +116,3 @@ describe("mail composition", () => {
   });
 });
 
-describe("dashboard auth mode", () => {
-  const env = (o: Partial<Env>) => o as Env;
-  it("fails closed without a real password", () => {
-    expect(authMode(env({}))).toBe("locked");
-    expect(authMode(env({ ADMIN_PASSWORD: "short" }))).toBe("locked");
-    expect(authMode(env({ ADMIN_PASSWORD: "change-me-please-now" }))).toBe("locked");
-    expect(passwordProblem(env({ ADMIN_PASSWORD: "a-long-random-password" }))).toBeNull();
-    expect(authMode(env({ ADMIN_PASSWORD: "a-long-random-password" }))).toBe("password");
-  });
-  it("prefers Cloudflare Access when both vars are set", () => {
-    expect(authMode(env({ ACCESS_TEAM_DOMAIN: "acme.cloudflareaccess.com", ACCESS_AUD: "abc" }))).toBe("access");
-    expect(authMode(env({ ACCESS_TEAM_DOMAIN: "acme.cloudflareaccess.com" }))).toBe("locked");
-  });
-});

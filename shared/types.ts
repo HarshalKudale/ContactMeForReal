@@ -107,11 +107,10 @@ export interface MessageRecord {
 }
 
 export interface SessionInfo {
-  mode: "password" | "access" | "locked";
+  /** `setup`: no password has been chosen yet, so the first-launch setup page is shown. */
+  mode: "password" | "access" | "setup";
   authenticated: boolean;
   email?: string;
-  /** Present when mode === "locked": why the dashboard refuses logins. */
-  reason?: string;
   version: string;
 }
 
@@ -157,6 +156,22 @@ export interface SendingDomain {
   name: string;
   zone: string;
   enabled: boolean;
+}
+
+/** A DNS record Cloudflare expects for a sending domain (shown after onboarding so it can be checked). */
+export interface SendingDnsRecord {
+  type: string;
+  name: string;
+  content: string;
+  priority?: number;
+}
+
+export interface OnboardedDomain {
+  name: string;
+  zone: string;
+  enabled: boolean;
+  /** Best effort: empty when Cloudflare didn't return the expected records. */
+  records: SendingDnsRecord[];
 }
 
 export const RESERVED_FIELDS = ["cf-turnstile-response", "_redirect"] as const;

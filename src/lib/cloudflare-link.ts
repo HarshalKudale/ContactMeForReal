@@ -8,7 +8,7 @@ export const TOKEN_NAME = "ContactMeForReal";
 export const TOKEN_PERMISSIONS = [
   { key: "zone", type: "read", label: "See your domains", scope: "Zone · Zone · Read" },
   { key: "email_routing_address", type: "edit", label: "Add and list your inboxes", scope: "Account · Email Routing Addresses · Edit" },
-  { key: "email_sending", type: "read", label: "Show which domains can send", scope: "Account · Email Sending · Read", optional: true },
+  { key: "email_sending", type: "edit", label: "Set up your domains for sending", scope: "Account · Email Sending · Edit" },
 ] as const;
 
 export function tokenLink(): string {

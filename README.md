@@ -31,17 +31,15 @@ service, no third party and no SaaS in the middle.
 
 ## Deploy
 
-1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database and asks for one secret:
+1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database. There are no secrets to enter.
 
-   | Secret | Purpose |
-   | --- | --- |
-   | `ADMIN_PASSWORD` | Dashboard password (≥ 12 chars). The dashboard **refuses to open** without a real one — a fresh `workers.dev` URL is public. |
-
-   That is the only input. Everything else is set up from the dashboard (retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
+   Everything else is set up from the dashboard (your password on first launch, retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
-2. Open your Worker URL and sign in. Two short guided setups run in order:
+2. Open your Worker URL. Three short steps run in order:
 
-   **Connect Cloudflare** (about a minute) — click **Create token on Cloudflare**. After you paste the token, a live checklist runs four real steps: check the token, save it encrypted, fetch your domains, fetch your verified inboxes. The link opens Cloudflare's token page with the permissions already filled in (see your domains, add and list inboxes, and optionally see which domains can send). Click **Continue to summary**, then **Create Token**, copy it, and paste it back. If a permission is missing it tells you which one. The token is stored encrypted: the key comes from your `ADMIN_PASSWORD`, so a copy of the database alone can't read it. If you change the password later, the dashboard asks you to reconnect. (A `CF_API_TOKEN` Worker secret also works and takes precedence.)
+   **Choose your password** — a fresh `workers.dev` URL is public, so the first screen asks for a one-time **setup code** before it lets anyone set a password. The Worker prints the code to its logs, which only you can read: in the Cloudflare dashboard open your Worker → **Logs** (or run `npx wrangler tail`), find the line `ContactMeForReal setup code: XXXXX-XXXXX`, paste it in and pick a password of at least 12 characters. If the line isn't there yet, reload the page; the code is logged again each time (at most once a minute). The password is stored as a salted hash in your D1 database, not as a Worker secret, and you can change it any time under *Settings → Password*.
+
+   **Connect Cloudflare** (about a minute) — click **Create token on Cloudflare**. After you paste the token, a live checklist runs four real steps: check the token, save it encrypted, fetch your domains, fetch your verified inboxes. The link opens Cloudflare's token page with the permissions already filled in (see your domains, add and list inboxes, and set up domains for sending). Click **Continue to summary**, then **Create Token**, copy it, and paste it back. If a permission is missing it tells you which one. The token is stored encrypted in D1 with a random key that is also kept in D1: that keeps it out of the dashboard, logs and ordinary queries, but someone who can read your whole database can read the token, so give it only the permissions listed. Changing your dashboard password doesn't affect it. (A `CF_API_TOKEN` Worker secret also works and takes precedence.)
 
    **Your first form** — a five-step timeline:
    1. **Your form** — name it and enter your website.
@@ -50,7 +48,9 @@ service, no third party and no SaaS in the middle.
    4. **Test** — we email a 6-digit code to the inbox; type it in.
    5. **Live** — copy the snippet into your site.
 
-   One thing stays in Cloudflare: set the sending domain up under *Email Service → Email Sending → Onboard Domain*. The sender step links to it, and the test tells you if it's missing.
+   The sender step sets the domain up for sending for you (the same as *Email Sending → Onboard Domain* in Cloudflare) using the token you connected, which is why the token needs the *Email Sending: Edit* permission. If the token can't, or you'd rather do it yourself, the step links to Cloudflare, and the test tells you if the domain still isn't ready. Cloudflare adds the DNS records itself; it can take a few minutes before the test works.
+
+**Which domain can send?** Mail is sent through Cloudflare Email Service, so the sender address must be on a domain you've onboarded under *Email Sending* in your Cloudflare account, and Cloudflare's docs say you must be using Cloudflare DNS for it. A domain registered elsewhere should work once you add it to Cloudflare and point its nameservers there (Cloudflare's docs don't spell this case out). There is no default sender: without a domain you can't send (a `workers.dev` address can't be a sender), though you can still deploy and explore the dashboard. Receivers can be any inbox you verify; it doesn't need to be on your domain.
 
 **Your own domain.** After deploying, *Settings → Your address → Use your own domain* opens the Worker's domain settings in Cloudflare. Forms and snippets switch to the new address automatically. You can also try putting it in the deploy command field when deploying: `npm run deploy -- --domain forms.example.com` (needs a domain in your Cloudflare account; not verified against the deploy form).
 
@@ -132,7 +132,7 @@ Public form endpoints can't be made "secret" — anything in a browser can be co
 | **From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
 | **Receiver confirmation code** | Pointing a mapping at an inbox you can't read; changing sender/receiver re-requires it | both |
 
-Dashboard: constant-time password check, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to the password (rotating it logs everyone out), login throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes).
+Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a one-time setup code (read from the Worker's logs) so a stranger can't claim a fresh deploy, login and setup throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes).
 
 ### Gate the dashboard with Zero Trust
 
@@ -146,12 +146,11 @@ When both are set the Worker verifies the Access JWT's signature, issuer, audien
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars    # set ADMIN_PASSWORD (12+ characters)
 npm run dev                       # Worker :8787 (local D1, simulated email) + dashboard :5173
 npm test && npm run check
 ```
 
-Open <http://localhost:5173> and sign in with the password from `.dev.vars`. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
+Open <http://localhost:5173>. The first screen asks for a setup code; `wrangler dev` prints it in the terminal (look for `ContactMeForReal setup code`). Pick a password and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
 
 Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each message in the terminal, including the 6-digit confirmation code from the test step, and writes it to `.wrangler/tmp/email`. Pasting a real Cloudflare token on the Connect page works locally too: domains and inboxes come from your real account.
 
@@ -167,7 +166,7 @@ migrations/  D1 schema
 ## Limits worth knowing
 
 - Cloudflare's per-zone burst limits still apply to sends to verified addresses.
-- The Workers Free plan allows 10 ms CPU/request; the code avoids heavy hashing for that reason (hence a long random `ADMIN_PASSWORD` rather than a slow KDF).
+- The Workers Free plan allows 10 ms CPU/request; the code avoids heavy hashing for that reason (hence the modest PBKDF2 cost on the password hash, 20,000 iterations).
 - Attachments/file uploads are intentionally ignored.
 
 MIT licensed.

@@ -164,7 +164,7 @@ export default function MappingWizard() {
           {step === 1 && (
             <div className={BIG_FIELDS + " space-y-4"}>
               <SenderSection d={d} set={set} />
-              <SenderSetupRow />
+              <SenderSetupRow domain={d.sender_domain} />
             </div>
           )}
           {step === 2 && (

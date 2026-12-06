@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { api, ApiError, useApiMutation } from "@/lib/api";
+import { SENDING_PAGE, SenderSetupRow } from "@/components/cloudflare-prereqs";
 
 const HINTS: Record<string, string> = {
   E_RECIPIENT_PLAN_RESTRICTED: "This inbox isn't verified in Cloudflare yet.",
@@ -15,16 +16,18 @@ const HINTS: Record<string, string> = {
   E_VALIDATION_ERROR: "Cloudflare didn't accept the sender address.",
 };
 
-const SENDING = "https://dash.cloudflare.com/?to=/:account/email-service/sending";
 const ROUTING = "https://dash.cloudflare.com/?to=/:account/email-service/routing";
 /** Which Cloudflare page fixes which error. */
 const FIX_LINK: Record<string, { href: string; label: string }> = {
   E_RECIPIENT_PLAN_RESTRICTED: { href: ROUTING, label: "Open Email Routing" },
   E_RECIPIENT_NOT_ALLOWED: { href: ROUTING, label: "Open Email Routing" },
-  E_SENDER_DOMAIN_NOT_AVAILABLE: { href: SENDING, label: "Open Email Sending" },
-  E_SENDER_DOMAIN_NOT_CONFIGURED: { href: SENDING, label: "Open Email Sending" },
-  E_EMAIL_SENDING_NOT_READY: { href: SENDING, label: "Open Email Sending" },
+  E_SENDER_DOMAIN_NOT_AVAILABLE: { href: SENDING_PAGE, label: "Open Email Sending" },
+  E_SENDER_DOMAIN_NOT_CONFIGURED: { href: SENDING_PAGE, label: "Open Email Sending" },
+  E_EMAIL_SENDING_NOT_READY: { href: SENDING_PAGE, label: "Open Email Sending" },
 };
+
+/** Errors fixed by onboarding the sender's domain, which the dashboard can do itself. */
+const SENDER_ERRORS = new Set(["E_SENDER_DOMAIN_NOT_AVAILABLE", "E_SENDER_DOMAIN_NOT_CONFIGURED"]);
 
 /**
  * Sends a 6-digit confirmation code to the receiver (from the mapping's sender) and waits for it to be
@@ -92,9 +95,10 @@ export function DeliveryTest({ sender, receiver, onConfirmed }: { sender: string
       {error && (
         <Alert variant="destructive"><AlertTriangle /><AlertTitle>Couldn't send the test</AlertTitle>
           <AlertDescription>{HINTS[error.code] ?? error.message}
-            {FIX_LINK[error.code] && <a className="mt-2 flex w-fit items-center gap-1 font-medium underline underline-offset-2" href={FIX_LINK[error.code].href} target="_blank" rel="noreferrer">{FIX_LINK[error.code].label} <ExternalLink className="size-3" /></a>}
+            {FIX_LINK[error.code] && !SENDER_ERRORS.has(error.code) && <a className="mt-2 flex w-fit items-center gap-1 font-medium underline underline-offset-2" href={FIX_LINK[error.code].href} target="_blank" rel="noreferrer">{FIX_LINK[error.code].label} <ExternalLink className="size-3" /></a>}
           </AlertDescription></Alert>
       )}
+      {error && SENDER_ERRORS.has(error.code) && <SenderSetupRow domain={sender.split("@")[1] ?? ""} />}
 
       {!state ? (
         <Button onClick={doSend} disabled={send.isPending}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />} {error ? "Try again" : "Send test email"}</Button>

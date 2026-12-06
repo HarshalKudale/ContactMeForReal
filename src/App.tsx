@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import { useInstance, useMappings, useSession } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import Login from "@/pages/login";
-import { Locked } from "@/pages/locked";
+import Setup from "@/pages/setup";
 import Overview from "@/pages/overview";
 import Mappings from "@/pages/mappings";
 import MappingWizard from "@/pages/mapping-wizard";
@@ -35,7 +35,7 @@ export default function App() {
   const { data: session, isLoading, error } = useSession();
   if (isLoading) return <Splash />;
   if (error || !session) return <div className="grid min-h-svh place-items-center p-6 text-sm text-destructive">Could not reach the API: {(error as Error)?.message}</div>;
-  if (session.mode === "locked") return <Locked session={session} />;
+  if (session.mode === "setup") return <Setup />;
   if (!session.authenticated) {
     if (session.mode === "access") return <div className="grid min-h-svh place-items-center p-6 text-center text-sm text-muted-foreground">Cloudflare Access did not authenticate this request.<br />Open this page through your Access login, then reload.</div>;
     return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace />} /></Routes>;

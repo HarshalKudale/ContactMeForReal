@@ -250,7 +250,7 @@ export default function ConnectPage() {
       {page === 0 && (
         <>
           <PageHeading icon={<PlugZap className="size-6" />} title="Create a Cloudflare token" subtitle="One click. We've filled in the permissions for you." />
-          {cf?.token_unreadable && <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">Your saved token can't be read after the password changed. Create a new one.</div>}
+          {cf?.token_unreadable && <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">Your saved token can't be read. Create a new one.</div>}
           <Button asChild size="lg" className="h-12 w-full text-base"><a href={tokenLink()} target="_blank" rel="noreferrer">Create token on Cloudflare <ExternalLink /></a></Button>
           <ol className="mt-8 space-y-4">
             {["Click Continue to summary", "Click Create Token", "Copy the token it shows"].map((t, i) => (

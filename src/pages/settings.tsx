@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
 import { CopyButton } from "@/components/copy-button";
 import { api, useApiMutation, useInstance } from "@/lib/api";
+import { ChangePasswordCard } from "@/components/change-password-card";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="flex items-start justify-between gap-4 border-b py-3 text-sm last:border-0"><span className="text-muted-foreground">{label}</span><span className="text-right">{children}</span></div>;
@@ -56,7 +57,7 @@ function CloudflareCard({ cf }: { cf: { token_configured: boolean; token_unreada
           </>
         ) : (
           <>
-            <div className="text-muted-foreground">{cf.token_unreadable ? "Reconnect needed — the password changed" : "Not connected"}</div>
+            <div className="text-muted-foreground">{cf.token_unreadable ? "Reconnect needed — the saved token can't be read" : "Not connected"}</div>
             <Button asChild size="sm"><Link to="/connect">{cf.token_unreadable ? "Reconnect" : "Connect Cloudflare"}</Link></Button>
           </>
         )}
@@ -113,6 +114,7 @@ export default function SettingsPage() {
             )}
           </CardContent>
         </Card>
+        {i.auth_mode === "password" && <ChangePasswordCard />}
         <CloudflareCard cf={i.cloudflare} />
         <AddressCard baseUrl={i.base_url} />
       </div>

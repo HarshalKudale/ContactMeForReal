@@ -2,7 +2,10 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord } from "../../shared/types";
 import { VERSION } from "../env";
-import { authMode, checkPassword, clearSession, currentSession, issueSession, requireAdmin } from "../auth";
+import {
+  announceSetupCode, authState, changePassword, checkPassword, checkSetupCode, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
+} from "../auth";
+import { hashPassword, validateNewPassword } from "../password";
 import { hashVisitor, randomToken, safeEqual, sha256Hex, uuid } from "../crypto";
 import { hit } from "../ratelimit";
 import {
@@ -33,22 +36,51 @@ function err(c: { json: (b: unknown, s: number) => Response }, status: number, c
 
 admin.get("/session", async (c) => {
   const session = await currentSession(c);
+  if (session.mode === "setup") c.executionCtx.waitUntil(announceSetupCode(c.env).catch((e) => console.error("setup code", e)));
   if (session.authenticated) c.executionCtx.waitUntil(maybeRunMaintenance(c.env).catch(() => {}));
   return c.json(session);
 });
 
-admin.post("/login", async (c) => {
-  if (authMode(c.env) !== "password") return err(c, 400, "not_password_mode", "Password login is not enabled for this instance");
-  const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
-  const who = await hashVisitor(c.env, ip);
-  const [perIp, global] = await Promise.all([hit(c.env, `login:${who}`, 900), hit(c.env, "login:all", 900)]);
+/** Throttle password guesses (login, setup code, current password on change): per visitor and instance-wide. */
+async function tooManyAttempts(c: Context<{ Bindings: Env }>, bucket: string): Promise<Response | null> {
+  const who = await hashVisitor(c.env, c.req.header("CF-Connecting-IP") ?? "unknown");
+  const [perIp, global] = await Promise.all([hit(c.env, `${bucket}:${who}`, 900), hit(c.env, `${bucket}:all`, 900)]);
   if (perIp.count > 10 || global.count > 100) {
-    return c.json({ ok: false, error: { code: "too_many_attempts", message: "Too many login attempts. Try again in a few minutes." } }, 429, { "Retry-After": String(perIp.resetIn) });
+    return c.json({ ok: false, error: { code: "too_many_attempts", message: "Too many attempts. Try again in a few minutes." } }, 429, { "Retry-After": String(perIp.resetIn) });
   }
+  return null;
+}
+
+admin.post("/login", async (c) => {
+  const state = await authState(c.env);
+  if (state.mode !== "password") return err(c, 400, "not_password_mode", "Password login is not enabled for this instance");
+  const limited = await tooManyAttempts(c, "login");
+  if (limited) return limited;
   const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
   const password = typeof body?.password === "string" ? body.password : "";
-  if (!(await checkPassword(c.env, password))) return err(c, 401, "invalid_credentials", "Incorrect password");
-  await issueSession(c);
+  if (!(await checkPassword(state, password))) return err(c, 401, "invalid_credentials", "Incorrect password");
+  await issueSession(c, state.hash!);
+  return c.json({ ok: true });
+});
+
+/**
+ * First launch: whoever can read the Worker's logs has the one-time setup code, so only the owner can choose the
+ * password. The claim is a single atomic insert, so two simultaneous setups can't both win.
+ */
+admin.post("/setup", async (c) => {
+  const state = await authState(c.env);
+  if (state.mode !== "setup") return err(c, 409, "already_set_up", "This dashboard already has a password.");
+  const limited = await tooManyAttempts(c, "setup");
+  if (limited) return limited;
+  const body = (await c.req.json().catch(() => null)) as { code?: unknown; password?: unknown } | null;
+  const code = typeof body?.code === "string" ? body.code : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (!(await checkSetupCode(c.env, code))) return err(c, 403, "invalid_setup_code", "That setup code isn't right. Copy it again from your Worker's logs.", "code");
+  const problem = validateNewPassword(password);
+  if (problem) return err(c, 400, "weak_password", problem, "password");
+  const hash = await hashPassword(password);
+  if (!(await claimPassword(c.env, hash))) return err(c, 409, "already_set_up", "This dashboard already has a password.");
+  await issueSession(c, hash);
   return c.json({ ok: true });
 });
 
@@ -60,8 +92,26 @@ admin.post("/logout", async (c) => {
 // Everything below requires an authenticated admin.
 admin.use("*", async (c, next) => {
   const p = new URL(c.req.url).pathname;
-  if (p.endsWith("/session") || p.endsWith("/login") || p.endsWith("/logout")) return next();
+  if (p.endsWith("/session") || p.endsWith("/login") || p.endsWith("/setup") || p.endsWith("/logout")) return next();
   return requireAdmin(c, next);
+});
+
+admin.post("/password", async (c) => {
+  const state = await authState(c.env);
+  if (state.mode !== "password") return err(c, 400, "not_password_mode", "This dashboard is protected by Cloudflare Access, not a password.");
+  const limited = await tooManyAttempts(c, "login");
+  if (limited) return limited;
+  const body = (await c.req.json().catch(() => null)) as { current?: unknown; password?: unknown } | null;
+  const current = typeof body?.current === "string" ? body.current : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (!(await checkPassword(state, current))) return err(c, 401, "invalid_credentials", "Your current password isn't right.", "current");
+  const problem = validateNewPassword(password);
+  if (problem) return err(c, 400, "weak_password", problem, "password");
+  if (password === current) return err(c, 400, "same_password", "Choose a different password.", "password");
+  const hash = await hashPassword(password);
+  await changePassword(c.env, hash);
+  await issueSession(c, hash); // the old password's sessions stop working; keep this one signed in
+  return c.json({ ok: true });
 });
 
 // ---- instance info -------------------------------------------------------------------------
@@ -79,7 +129,7 @@ admin.get("/instance", async (c) => {
     }
   }
   const info: InstanceInfo = {
-    auth_mode: authMode(env) === "access" ? "access" : "password",
+    auth_mode: (await authState(env)).mode === "access" ? "access" : "password",
     base_url: new URL(c.req.url).origin,
     default_retention_days: await getDefaultRetention(env),
     cloudflare: { token_configured: source !== null, token_unreadable: await cfApi.tokenUnreadable(env), token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
@@ -155,6 +205,32 @@ admin.get("/cloudflare/domains", async (c) => {
   }
 });
 
+const DOMAIN = /^([a-z0-9-]+\.)+[a-z]{2,}$/;
+
+/** Onboard a domain for Email Sending with the connected token, instead of sending the user to the Cloudflare dashboard. */
+admin.post("/cloudflare/domains", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { domain?: unknown } | null;
+  const domain = typeof body?.domain === "string" ? body.domain.trim().toLowerCase().replace(/^@/, "") : "";
+  if (!DOMAIN.test(domain) || domain.length > 253) return err(c, 400, "invalid_domain", "Enter a domain like example.com.", "domain");
+  if (!(await cfApi.tokenConfigured(c.env))) return err(c, 400, "not_connected", "Connect your Cloudflare account first.");
+  try {
+    const result = await cfApi.onboardSendingDomain(c.env, domain);
+    return c.json({ ok: true, domain: result });
+  } catch (e) {
+    if (e instanceof cfApi.DomainNotInAccountError) {
+      return err(c, 404, "domain_not_in_account", `${domain} isn't one of the domains this token can see. Add it to your Cloudflare account first, or pick another domain.`, "domain");
+    }
+    if (e instanceof CfApiError) {
+      if (e.status === 401 || e.status === 403) {
+        return err(c, 403, "token_cannot_onboard", "The connected token can't set up sending. Reconnect with the Email Sending permission, or do it in Cloudflare.");
+      }
+      console.error("onboarding a sending domain failed", e.status, e.code, e.message);
+      return err(c, 502, "cloudflare_api", `Cloudflare didn't accept that: ${e.message}`);
+    }
+    throw e;
+  }
+});
+
 // Connect / disconnect the Cloudflare account from the dashboard (instead of a deploy-time secret).
 /**
  * Validates a candidate token against Cloudflare: is it accepted, can it see domains, can it manage inboxes.
@@ -176,7 +252,7 @@ async function handleToken(c: Context<{ Bindings: Env }>, save: boolean) {
         await cfApi.saveToken(c.env, token, found.account.id);
       } catch (e) {
         console.error("saving the token failed", e);
-        return err(c, 500, "save_failed", "We couldn't store the token securely. Check that ADMIN_PASSWORD is set on this Worker.");
+        return err(c, 500, "save_failed", "We couldn't store the token securely. Check that the database is reachable and try again.");
       }
     }
     return c.json({ ok: true, ...found });

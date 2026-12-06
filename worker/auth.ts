@@ -2,14 +2,18 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { Env } from "./env";
 import { b64url, b64urlDecode, getInstanceSecret, hmac, safeEqual } from "./crypto";
+import { getSetting, setSetting } from "./settings";
+import { newSetupCode, normalizeSetupCode, verifyPassword } from "./password";
 import type { SessionInfo } from "../shared/types";
 import { VERSION } from "./env";
 
 const COOKIE = "cmfr_session";
 const SESSION_TTL_S = 60 * 60 * 24 * 7;
-const PLACEHOLDERS = ["change-me", "changeme", "password", "example", "your-password"];
+const PASSWORD_KEY = "admin_password_hash";
+const SETUP_CODE_KEY = "setup_code";
 
-export type AuthMode = "access" | "password" | "locked";
+/** access: Cloudflare Access in front. password: a password has been set. setup: nobody has claimed the dashboard yet. */
+export type AuthMode = "access" | "password" | "setup";
 
 export function accessConfig(env: Env): { team: string; aud: string } | null {
   const team = (env.ACCESS_TEAM_DOMAIN ?? "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -18,35 +22,79 @@ export function accessConfig(env: Env): { team: string; aud: string } | null {
   return null;
 }
 
-export function passwordProblem(env: Env): string | null {
-  const pw = env.ADMIN_PASSWORD ?? "";
-  if (!pw) return "ADMIN_PASSWORD is not set.";
-  if (pw.length < 12) return "ADMIN_PASSWORD must be at least 12 characters.";
-  if (PLACEHOLDERS.some((p) => pw.toLowerCase().startsWith(p))) return "ADMIN_PASSWORD is still a placeholder value.";
-  return null;
+export interface AuthState {
+  mode: AuthMode;
+  /** The stored password hash (password mode only). Sessions are bound to it, so changing the password ends them. */
+  hash: string | null;
 }
 
-export function authMode(env: Env): AuthMode {
-  if (accessConfig(env)) return "access";
-  return passwordProblem(env) ? "locked" : "password";
+export async function authState(env: Env): Promise<AuthState> {
+  if (accessConfig(env)) return { mode: "access", hash: null };
+  const hash = await getSetting(env, PASSWORD_KEY);
+  return hash ? { mode: "password", hash } : { mode: "setup", hash: null };
+}
+
+// ---- first-launch setup --------------------------------------------------------------------
+
+/** The one-time code that proves the person setting the password can read this Worker's logs. */
+export async function ensureSetupCode(env: Env): Promise<string> {
+  const existing = await getSetting(env, SETUP_CODE_KEY);
+  if (existing) return existing;
+  // INSERT OR IGNORE so concurrent first requests converge on one code.
+  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
+    .bind(SETUP_CODE_KEY, newSetupCode(), Date.now())
+    .run();
+  return (await getSetting(env, SETUP_CODE_KEY))!;
+}
+
+let lastAnnounced = 0;
+
+/**
+ * Prints the setup code to the Worker's logs (visible only to the account owner, in the dashboard's Logs tab or
+ * `wrangler tail`). Repeated at most once a minute per isolate so a missed line is easy to find again.
+ */
+export async function announceSetupCode(env: Env): Promise<void> {
+  const code = await ensureSetupCode(env);
+  if (Date.now() - lastAnnounced < 60_000) return;
+  lastAnnounced = Date.now();
+  console.log(`ContactMeForReal setup code: ${code}  (enter it on the setup page to choose your dashboard password)`);
+}
+
+export async function checkSetupCode(env: Env, attempt: string): Promise<boolean> {
+  const code = await ensureSetupCode(env);
+  return safeEqual(normalizeSetupCode(attempt), normalizeSetupCode(code));
+}
+
+/** Atomically stores the first password. False when someone else got there first. */
+export async function claimPassword(env: Env, hash: string): Promise<boolean> {
+  const res = await env.DB.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING")
+    .bind(PASSWORD_KEY, hash, Date.now())
+    .run();
+  if (res.meta?.changes !== 1) return false;
+  await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(SETUP_CODE_KEY).run();
+  return true;
+}
+
+export async function changePassword(env: Env, hash: string): Promise<void> {
+  await setSetting(env, PASSWORD_KEY, hash);
 }
 
 // ---- password sessions ---------------------------------------------------------------------
 
-async function sessionKey(env: Env): Promise<Uint8Array> {
-  // Bound to ADMIN_PASSWORD so rotating the password invalidates every session.
+async function sessionKey(env: Env, hash: string): Promise<Uint8Array> {
+  // Bound to the stored password hash so changing the password invalidates every session.
   const secret = await getInstanceSecret(env);
-  return new Uint8Array(await hmac(secret, "session-key:" + (env.ADMIN_PASSWORD ?? "")));
+  return new Uint8Array(await hmac(secret, "session-key:" + hash));
 }
 
-async function sign(env: Env, payload: string): Promise<string> {
-  return b64url(await hmac(await sessionKey(env), payload));
+async function sign(env: Env, hash: string, payload: string): Promise<string> {
+  return b64url(await hmac(await sessionKey(env, hash), payload));
 }
 
-export async function issueSession(c: Context<{ Bindings: Env }>): Promise<void> {
+export async function issueSession(c: Context<{ Bindings: Env }>, hash: string): Promise<void> {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_S;
   const payload = String(exp);
-  const sig = await sign(c.env, payload);
+  const sig = await sign(c.env, hash, payload);
   setCookie(c, COOKIE, `${payload}.${sig}`, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -60,19 +108,18 @@ export function clearSession(c: Context<{ Bindings: Env }>): void {
   deleteCookie(c, COOKIE, { path: "/" });
 }
 
-async function hasValidSession(c: Context<{ Bindings: Env }>): Promise<boolean> {
+async function hasValidSession(c: Context<{ Bindings: Env }>, hash: string): Promise<boolean> {
   const raw = getCookie(c, COOKIE);
   if (!raw) return false;
   const [payload, sig] = raw.split(".");
   if (!payload || !sig) return false;
   const exp = Number(payload);
   if (!Number.isFinite(exp) || exp < Date.now() / 1000) return false;
-  return safeEqual(sig, await sign(c.env, payload));
+  return safeEqual(sig, await sign(c.env, hash, payload));
 }
 
-export async function checkPassword(env: Env, attempt: string): Promise<boolean> {
-  if (passwordProblem(env)) return false;
-  return safeEqual(attempt, env.ADMIN_PASSWORD!);
+export async function checkPassword(state: AuthState, attempt: string): Promise<boolean> {
+  return state.hash ? verifyPassword(attempt, state.hash) : false;
 }
 
 // ---- Cloudflare Access JWT -----------------------------------------------------------------
@@ -136,23 +183,21 @@ export async function verifyAccessJwt(env: Env, token: string): Promise<{ email?
 // ---- unified entry points ------------------------------------------------------------------
 
 export async function currentSession(c: Context<{ Bindings: Env }>): Promise<SessionInfo> {
-  const mode = authMode(c.env);
-  if (mode === "locked") {
-    return { mode, authenticated: false, reason: passwordProblem(c.env) ?? "Dashboard auth is not configured.", version: VERSION };
-  }
-  if (mode === "access") {
+  const state = await authState(c.env);
+  if (state.mode === "setup") return { mode: "setup", authenticated: false, version: VERSION };
+  if (state.mode === "access") {
     const token = c.req.header("Cf-Access-Jwt-Assertion") ?? getCookie(c, "CF_Authorization") ?? "";
     const id = token ? await verifyAccessJwt(c.env, token) : null;
-    return { mode, authenticated: !!id, email: id?.email, version: VERSION };
+    return { mode: "access", authenticated: !!id, email: id?.email, version: VERSION };
   }
-  return { mode, authenticated: await hasValidSession(c), version: VERSION };
+  return { mode: "password", authenticated: await hasValidSession(c, state.hash!), version: VERSION };
 }
 
-/** Guards every /api/admin/* route except session + login. */
+/** Guards every /api/admin/* route except session, setup, login and logout. */
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const session = await currentSession(c);
   if (!session.authenticated) {
-    return c.json({ ok: false, error: { code: session.mode === "locked" ? "locked" : "unauthenticated", message: "Authentication required" } }, 401);
+    return c.json({ ok: false, error: { code: session.mode === "setup" ? "setup_required" : "unauthenticated", message: "Authentication required" } }, 401);
   }
   // CSRF defence in depth on top of SameSite=Strict: state-changing requests must be same-origin.
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {

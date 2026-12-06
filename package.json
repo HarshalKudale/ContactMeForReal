@@ -5,13 +5,6 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "cloudflare": {
-    "bindings": {
-      "ADMIN_PASSWORD": {
-        "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. You connect your Cloudflare account later, from the dashboard. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead."
-      }
-    }
-  },
   "scripts": {
     "dev": "concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite\"",
     "dev:worker": "wrangler dev --port 8787",

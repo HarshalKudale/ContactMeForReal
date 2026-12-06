@@ -1,40 +1,26 @@
 import type { Env } from "./env";
-import { b64url, b64urlDecode, getInstanceSecret } from "./crypto";
+import { b64url, b64urlDecode, getInstanceSecret, hmac } from "./crypto";
 
 /**
  * Encrypts small secrets (the connected Cloudflare token) before they go into D1.
  *
- * Key = PBKDF2(ADMIN_PASSWORD, salt = instance secret). The password lives only in the Worker's secrets and the
- * salt only in D1, so a copy of the database alone can't open the box. Changing the password makes stored
- * values unreadable on purpose; callers treat that as "not connected, reconnect".
+ * Key = HMAC(instance secret), where the instance secret is a random value generated on first use and kept in D1. The
+ * key therefore doesn't depend on the dashboard password: changing the password leaves stored values readable.
+ * The trade-off is that the key lives in the same database as the ciphertext, so this keeps the token out of the
+ * dashboard, logs and ordinary query results, but doesn't protect it from someone who can read the whole database.
  */
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const PREFIX = "v1:";
-/**
- * Deliberately modest. Measured on Workers: ~17 ms CPU per 100,000 iterations, against a 10 ms per-request limit on
- * the Free plan (a baseline request is ~2 ms). The key is derived once per isolate and cached. The main protection is
- * that the password lives in a Worker secret while the ciphertext lives in D1; the iterations only slow offline guessing.
- */
-const ITERATIONS = 20_000;
+const PREFIX = "v2:";
 
 let keyCache: { id: string; key: CryptoKey } | null = null;
 
 async function deriveKey(env: Env): Promise<CryptoKey> {
-  const password = env.ADMIN_PASSWORD ?? "";
-  if (!password) throw new Error("ADMIN_PASSWORD is not set");
-  const salt = await getInstanceSecret(env);
-  const id = `${salt}\u0000${password}`;
-  if (keyCache?.id === id) return keyCache.key;
-  const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt: enc.encode(`cmfr-secret-box:${salt}`), iterations: ITERATIONS },
-    base,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-  keyCache = { id, key };
+  const secret = await getInstanceSecret(env);
+  if (keyCache?.id === secret) return keyCache.key;
+  const raw = await hmac(secret, "cmfr-secret-box:v2");
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  keyCache = { id: secret, key };
   return key;
 }
 
@@ -49,7 +35,7 @@ export async function seal(env: Env, plaintext: string, context: string): Promis
   return PREFIX + b64url(out);
 }
 
-/** Returns null when the value can't be opened (wrong password, tampered, unknown format). Never throws. */
+/** Returns null when the value can't be opened (tampered or unknown format). Never throws. */
 export async function unseal(env: Env, sealed: string, context: string): Promise<string | null> {
   if (!sealed.startsWith(PREFIX)) return null;
   try {

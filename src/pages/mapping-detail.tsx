@@ -143,7 +143,7 @@ export default function MappingDetail() {
             <CardContent className="space-y-6">
               <SenderSection d={d} set={set} />
               <Field><FieldLabel htmlFor="receiver">Receiving email</FieldLabel><EmailPicker id="receiver" value={d.receiver_email} onChange={(v) => set({ receiver_email: v })} /></Field>
-              {deliveryChanged && <><SenderSetupRow /><InboxSetupRow /></>}
+              {deliveryChanged && <><SenderSetupRow domain={d.sender_domain} /><InboxSetupRow /></>}
               {deliveryChanged && <DeliveryTest sender={sender} receiver={receiver} onConfirmed={setTestId} />}
             </CardContent>
           </Card>

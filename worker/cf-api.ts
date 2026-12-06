@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import type { DestinationAddress, SendingDomain } from "../shared/types";
+import type { DestinationAddress, OnboardedDomain, SendingDnsRecord, SendingDomain } from "../shared/types";
 import { seal, unseal } from "./secret-box";
 
 const API = "https://api.cloudflare.com/client/v4";
@@ -284,6 +284,40 @@ export async function listSendingDomains(env: Env): Promise<SendingDomain[]> {
   domains.sort((a, b) => a.name.localeCompare(b.name));
   domainsCache = { at: Date.now(), domains };
   return domains;
+}
+
+/** The domain isn't one of the zones this token can see, so Cloudflare can't onboard it. */
+export class DomainNotInAccountError extends Error {}
+
+/**
+ * Turn on Email Sending for a domain (the same as Onboard Domain in the dashboard). The domain can be a zone itself
+ * or a subdomain of one; the longest matching zone is used. Needs a token with Account › Email Sending › Edit.
+ * Creating is idempotent: Cloudflare re-enables a domain that already exists.
+ */
+export async function onboardSendingDomain(env: Env, domain: string): Promise<OnboardedDomain> {
+  const name = domain.trim().toLowerCase();
+  const zone = (await listZones(env))
+    .filter((z) => name === z.name || name.endsWith("." + z.name))
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  if (!zone) throw new DomainNotInAccountError(name);
+  const created = await cf<{ name: string; enabled: boolean; tag?: string }>(env, `/zones/${zone.id}/email/sending/subdomains`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+  domainsCache = null;
+  let records: SendingDnsRecord[] = [];
+  if (created.result.tag) {
+    try {
+      const dns = await cf<{ type: string; name: string; content: string; priority?: number }[]>(
+        env,
+        `/zones/${zone.id}/email/sending/subdomains/${encodeURIComponent(created.result.tag)}/dns`,
+      );
+      records = dns.result.map((r) => ({ type: r.type, name: r.name, content: r.content, ...(r.priority !== undefined ? { priority: r.priority } : {}) }));
+    } catch {
+      /* the records are informational; onboarding itself succeeded */
+    }
+  }
+  return { name: created.result.name?.replace(/^\*\./, "") || name, zone: zone.name, enabled: created.result.enabled, records };
 }
 
 export async function listZoneNames(env: Env): Promise<string[]> {

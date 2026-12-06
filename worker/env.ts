@@ -17,7 +17,6 @@ export interface Env {
   INGEST_LIMITER?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
 
   // Secrets
-  ADMIN_PASSWORD?: string;
   CF_API_TOKEN?: string;
 
   // Vars

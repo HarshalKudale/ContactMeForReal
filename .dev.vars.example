@@ -1,2 +1,7 @@
-# Dashboard password (min 12 characters). Generate: openssl rand -base64 18
-ADMIN_PASSWORD=
+# Nothing is required here: the dashboard password is chosen on first launch and stored in the database.
+# While running locally, the one-time setup code is printed in the terminal.
+#
+# Optional:
+# CF_API_TOKEN=            # use this Cloudflare token instead of connecting one from the dashboard
+# ACCESS_TEAM_DOMAIN=      # Cloudflare Access (see README); replaces password login
+# ACCESS_AUD=
