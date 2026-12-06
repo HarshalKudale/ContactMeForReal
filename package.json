@@ -20,7 +20,7 @@
         "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead (set `ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`)."
       },
       "CF_API_TOKEN": {
-        "description": "Cloudflare API token so the dashboard can list your verified destination addresses and sending domains. [Create one](https://dash.cloudflare.com/profile/api-tokens) with: **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read** (all zones). Optional but recommended: without it you must type receiver addresses by hand."
+        "description": "Cloudflare API token so the dashboard can list your verified destination addresses and sending domains. [Create one](https://dash.cloudflare.com/profile/api-tokens) with: **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read** (all zones). Optional but recommended — if the form insists on a value, enter `none` to skip (you will then type addresses by hand)."
       },
       "ACCESS_TEAM_DOMAIN": {
         "description": "Optional. Your Zero Trust team domain, e.g. `acme.cloudflareaccess.com`. When set together with `ACCESS_AUD`, the dashboard accepts only requests carrying a valid Cloudflare Access JWT."

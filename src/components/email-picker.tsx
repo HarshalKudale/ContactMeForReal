@@ -58,7 +58,7 @@ export function EmailPicker({ value, onChange, id }: { value: string; onChange: 
       <div className="flex gap-2">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} className="w-full justify-between font-normal">
+            <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} className="min-w-0 flex-1 shrink justify-between font-normal">
               <span className={cn("truncate", !value && "text-muted-foreground")}>{value || "Select a verified email…"}</span>
               <span className="flex items-center gap-2">
                 {selected && !selected.verified ? <Badge variant="outline">pending</Badge> : null}
@@ -66,7 +66,7 @@ export function EmailPicker({ value, onChange, id }: { value: string; onChange: 
               </span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[--radix-popover-trigger-width] min-w-72 p-0" align="start">
+          <PopoverContent className="w-[var(--radix-popover-trigger-width)] min-w-72 p-0" align="start">
             <Command>
               <CommandInput placeholder="Search addresses…" />
               <CommandList>
@@ -84,7 +84,7 @@ export function EmailPicker({ value, onChange, id }: { value: string; onChange: 
             </Command>
           </PopoverContent>
         </Popover>
-        <Button type="button" variant="outline" size="icon" aria-label="Refresh addresses" onClick={() => refetch()} disabled={isFetching}>
+        <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label="Refresh addresses" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className={cn(isFetching && "animate-spin")} />
         </Button>
       </div>

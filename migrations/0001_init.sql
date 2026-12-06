@@ -1,6 +1,4 @@
 -- ContactMeForReal schema
-PRAGMA foreign_keys = ON;
-
 -- Instance-level key/value settings (e.g. the generated session signing secret).
 CREATE TABLE IF NOT EXISTS settings (
   key        TEXT PRIMARY KEY,

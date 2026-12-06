@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { TagInput } from "@/components/tag-input";
 import { useDomains } from "@/lib/api";
@@ -110,9 +110,12 @@ const OTHER = "__other__";
 export function SenderSection({ d, set }: SectionProps) {
   const { data, isLoading } = useDomains();
   const domains = data?.domains.filter((x) => x.enabled) ?? [];
-  const known = domains.some((x) => x.name === d.sender_domain);
+  // Zones we couldn't confirm are onboarded (e.g. apex domains may not be listed): still selectable, the test email decides.
+  const unconfirmed = (data?.zones ?? []).filter((z) => !domains.some((x) => x.name === z));
+  const options = [...domains.map((x) => x.name), ...unconfirmed];
+  const known = options.includes(d.sender_domain);
   const [manual, setManual] = useState(false);
-  const showManual = manual || !data?.configured || (!isLoading && domains.length === 0) || (!!d.sender_domain && !known);
+  const showManual = manual || !data?.configured || (!isLoading && options.length === 0) || (!!d.sender_domain && !known);
 
   return (
     <FieldGroup>
@@ -120,22 +123,23 @@ export function SenderSection({ d, set }: SectionProps) {
         <FieldLabel htmlFor="sender-domain">Sending domain</FieldLabel>
         {isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading your domains…</div> : (
           <>
-            {data?.configured && domains.length > 0 && (
+            {data?.configured && options.length > 0 && (
               <Select value={showManual && !known ? OTHER : d.sender_domain} onValueChange={(v) => { if (v === OTHER) { setManual(true); set({ sender_domain: "" }); } else { setManual(false); set({ sender_domain: v }); } }}>
-                <SelectTrigger id="sender-domain"><SelectValue placeholder="Choose a domain onboarded to Email Sending" /></SelectTrigger>
+                <SelectTrigger id="sender-domain"><SelectValue placeholder="Choose a domain" /></SelectTrigger>
                 <SelectContent>
-                  {domains.map((x) => <SelectItem key={x.name} value={x.name}>{x.name}</SelectItem>)}
+                  {domains.length > 0 && <SelectGroup><SelectLabel>Onboarded to Email Sending</SelectLabel>{domains.map((x) => <SelectItem key={x.name} value={x.name}>{x.name}</SelectItem>)}</SelectGroup>}
+                  {unconfirmed.length > 0 && <SelectGroup><SelectLabel>Your zones (not confirmed for sending)</SelectLabel>{unconfirmed.map((z) => <SelectItem key={z} value={z}>{z}</SelectItem>)}</SelectGroup>}
                   <SelectItem value={OTHER}>Other (type it)…</SelectItem>
                 </SelectContent>
               </Select>
             )}
-            {showManual && <Input id={domains.length ? undefined : "sender-domain"} placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase() })} className="mt-2" />}
+            {showManual && <Input id={options.length ? undefined : "sender-domain"} placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase() })} className="mt-2" />}
           </>
         )}
-        {!isLoading && data?.configured && domains.length === 0 && (
-          <Alert className="mt-2"><AlertTriangle /><AlertTitle>No sending domains found</AlertTitle>
-            <AlertDescription>Onboard one in Cloudflare under Compute → Email Service → Email Sending → Onboard Domain, then reload this page.{" "}
-              <a className="inline-flex items-center gap-0.5 underline" href="https://dash.cloudflare.com/?to=/:account/email-service/sending" target="_blank" rel="noreferrer">Open <ExternalLink className="size-3" /></a></AlertDescription></Alert>
+        {!isLoading && data?.configured && (
+          <Alert className="mt-2"><AlertTriangle /><AlertTitle>{domains.length === 0 ? "No domain is confirmed for Email Sending yet" : "Domain not listed?"}</AlertTitle>
+            <AlertDescription>The sender domain must be onboarded under Compute → Email Service → Email Sending. If yours isn't listed, pick or type it anyway — the test email in the last step confirms it works.{" "}
+              <a className="inline-flex items-center gap-0.5 underline" href="https://dash.cloudflare.com/?to=/:account/email-service/sending" target="_blank" rel="noreferrer">Open Cloudflare <ExternalLink className="size-3" /></a></AlertDescription></Alert>
         )}
         {!isLoading && !data?.configured && <FieldDescription>No API token configured — type the domain you onboarded to Email Sending.</FieldDescription>}
       </Field>

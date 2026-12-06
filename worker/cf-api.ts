@@ -151,4 +151,5 @@ export async function listZoneNames(env: Env): Promise<string[]> {
 export function bustCaches(): void {
   zonesCache = null;
   domainsCache = null;
+  accountCache = null;
 }
