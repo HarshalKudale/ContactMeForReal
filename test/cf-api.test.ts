@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addDestination, bustCaches, clearToken, listDestinations, listSendingDomains, resolveAccount, saveToken, tokenConfigured, tokenSource, inspectToken, TokenCheckError } from "../worker/cf-api";
+import { addDestination, bustCaches, clearToken, listDestinations, listSendingDomains, resolveAccount, saveToken, tokenConfigured, tokenSource, tokenUnreadable, inspectToken, TokenCheckError } from "../worker/cf-api";
 import type { Env } from "../worker/env";
 
-const env = { CF_API_TOKEN: "test-token-123456" } as Env;
+const env = { CF_API_TOKEN: "test-token-123456", DB: fakeDb() } as unknown as Env;
 const ok = (result: unknown, info?: object) =>
   new Response(JSON.stringify({ success: true, errors: [], result, result_info: info }), { status: 200 });
 
@@ -10,12 +10,17 @@ const ok = (result: unknown, info?: object) =>
 function fakeDb() {
   const rows = new Map<string, string>();
   return {
+    rows,
     prepare(sql: string) {
       let args: unknown[] = [];
       const stmt = {
         bind(...a: unknown[]) { args = a; return stmt; },
-        async first() { return sql.startsWith("SELECT") ? (rows.has(args[0] as string) ? { value: rows.get(args[0] as string)! } : null) : null; },
+        async first() {
+          if (sql.includes("'instance_secret'")) return rows.has("instance_secret") ? { value: rows.get("instance_secret")! } : null;
+          return sql.startsWith("SELECT") ? (rows.has(args[0] as string) ? { value: rows.get(args[0] as string)! } : null) : null;
+        },
         async run() {
+          if (sql.includes("'instance_secret'")) { if (!rows.has("instance_secret")) rows.set("instance_secret", args[0] as string); return {}; }
           if (sql.startsWith("INSERT")) rows.set(args[0] as string, args[1] as string);
           if (sql.startsWith("DELETE")) rows.delete(args[0] as string);
           return {};
@@ -46,14 +51,14 @@ afterEach(() => vi.unstubAllGlobals());
 describe("cloudflare api client", () => {
   it("treats short/placeholder env tokens as not configured", async () => {
     expect(await tokenConfigured({ CF_API_TOKEN: "none", DB: fakeDb() } as unknown as Env)).toBe(false);
-    expect(await tokenConfigured({ DB: fakeDb() } as unknown as Env)).toBe(false);
+    expect(await tokenConfigured({ DB: fakeDb(), ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env)).toBe(false);
     expect(await tokenConfigured(env)).toBe(true);
     expect(await tokenSource(env)).toBe("env");
   });
 
   it("falls back to the token connected from the dashboard (D1), and env wins when both exist", async () => {
     const db = fakeDb();
-    const e = { DB: db } as unknown as Env;
+    const e = { DB: db, ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
     expect(await tokenSource(e)).toBe(null);
     await saveToken(e, "dashboard-token-1234567890");
     expect(await tokenSource(e)).toBe("dashboard");
@@ -72,7 +77,7 @@ describe("cloudflare api client", () => {
   const zones = () => ok([{ id: "z1", name: "a.com", account: { id: "acc1", name: "A" } }], { page: 1, total_pages: 1 });
 
   it("inspectToken reports what the token can see", async () => {
-    const e = { DB: fakeDb() } as unknown as Env;
+    const e = { DB: fakeDb(), ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
     mockFetch({
       "/client/v4/zones/z1/email/sending/subdomains": () => ok([]),
       "/client/v4/zones": zones,
@@ -84,7 +89,7 @@ describe("cloudflare api client", () => {
   });
 
   it("inspectToken names the missing permission", async () => {
-    const e = { DB: fakeDb() } as unknown as Env;
+    const e = { DB: fakeDb(), ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
     mockFetch({ "/client/v4/zones": denied });
     await expect(inspectToken(e, "candidate-token-1234567890")).rejects.toMatchObject({ problem: "zone" });
     mockFetch({ "/client/v4/zones": zones, "/client/v4/accounts/acc1/email/routing/addresses": denied });
@@ -93,8 +98,63 @@ describe("cloudflare api client", () => {
     await expect(inspectToken(e, "candidate-token-1234567890")).rejects.toBeInstanceOf(TokenCheckError);
   });
 
+  it("stores the token encrypted: the database never holds the plaintext", async () => {
+    const db = fakeDb();
+    const e = { DB: db, ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
+    await saveToken(e, "dashboard-token-1234567890", "a".repeat(32));
+    const stored = db.rows.get("cf_api_token")!;
+    expect(stored.startsWith("v1:")).toBe(true);
+    expect(stored).not.toContain("dashboard-token-1234567890");
+    expect(JSON.stringify([...db.rows.values()])).not.toContain("dashboard-token-1234567890");
+    bustCaches();
+    expect(await tokenSource(e)).toBe("dashboard");
+    mockFetch({ "/client/v4/zones": () => ok([], { page: 1, total_pages: 1 }) });
+    await listDestinations(e).catch(() => {});
+    expect(authHeaders).toContain("Bearer dashboard-token-1234567890");
+  });
+
+  it("a changed admin password makes the saved token unreadable, not an error", async () => {
+    const db = fakeDb();
+    await saveToken({ DB: db, ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env, "dashboard-token-1234567890");
+    bustCaches();
+    const rotated = { DB: db, ADMIN_PASSWORD: "a completely different password" } as unknown as Env;
+    expect(await tokenSource(rotated)).toBe(null);
+    expect(await tokenConfigured(rotated)).toBe(false);
+    expect(await tokenUnreadable(rotated)).toBe(true);
+  });
+
+  it("treats an old plaintext or tampered value as unreadable", async () => {
+    const db = fakeDb();
+    const e = { DB: db, ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
+    db.rows.set("cf_api_token", "plain-old-token-1234567890");
+    expect(await tokenUnreadable(e)).toBe(true);
+    await saveToken(e, "dashboard-token-1234567890");
+    const good = db.rows.get("cf_api_token")!;
+    db.rows.set("cf_api_token", good.slice(0, -4) + "AAAA");
+    bustCaches();
+    expect(await tokenUnreadable(e)).toBe(true);
+    expect(await tokenSource(e)).toBe(null);
+  });
+
+  it("a token that spans several accounts asks which one, and then stays pinned to it", async () => {
+    const db = fakeDb();
+    const e = { DB: db, ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
+    const A = "a".repeat(32), B = "b".repeat(32);
+    const twoAccounts = () => ok([{ id: "z1", name: "a.com", account: { id: A, name: "Alpha" } }, { id: "z2", name: "b.com", account: { id: B, name: "Beta" } }], { page: 1, total_pages: 1 });
+    mockFetch({
+      "/client/v4/zones/": () => ok([]),
+      "/client/v4/zones": twoAccounts,
+      [`/client/v4/accounts/${B}/email/routing/addresses`]: () => ok([], { page: 1, total_pages: 1 }),
+    });
+    await expect(inspectToken(e, "candidate-token-1234567890")).rejects.toMatchObject({ problem: "account", accounts: [{ id: A, name: "Alpha" }, { id: B, name: "Beta" }] });
+    const found = await inspectToken(e, "candidate-token-1234567890", B);
+    expect(found.account).toEqual({ id: B, name: "Beta" });
+    await saveToken(e, "candidate-token-1234567890", B);
+    expect(await resolveAccount(e)).toEqual({ id: B, name: "Beta" });
+  });
+
   it("tells a mistyped token apart from a missing permission (both are 403 from Cloudflare)", async () => {
-    const e = { DB: fakeDb() } as unknown as Env;
+    const e = { DB: fakeDb(), ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
     const invalid = () => new Response(JSON.stringify({ success: false, errors: [{ code: 9109, message: "Invalid access token" }] }), { status: 403 });
     mockFetch({ "/client/v4/zones": invalid });
     await expect(inspectToken(e, "candidate-token-1234567890")).rejects.toMatchObject({ problem: "token" });
@@ -103,7 +163,7 @@ describe("cloudflare api client", () => {
   });
 
   it("a token without Email Sending access still passes (it is optional)", async () => {
-    const e = { DB: fakeDb() } as unknown as Env;
+    const e = { DB: fakeDb(), ADMIN_PASSWORD: "correct horse battery staple" } as unknown as Env;
     mockFetch({
       "/client/v4/zones/z1/email/sending/subdomains": denied,
       "/client/v4/zones": zones,

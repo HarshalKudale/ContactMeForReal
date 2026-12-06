@@ -36,7 +36,7 @@ function RetentionSetting({ days }: { days: number }) {
   );
 }
 
-function CloudflareCard({ cf }: { cf: { token_configured: boolean; token_source: "env" | "dashboard" | null; account_name: string | null } }) {
+function CloudflareCard({ cf }: { cf: { token_configured: boolean; token_unreadable: boolean; token_source: "env" | "dashboard" | null; account_name: string | null } }) {
   const disconnect = useApiMutation(() => api("/cloudflare/token", { method: "DELETE" }), [["instance"], ["destinations"], ["domains"]]);
   return (
     <Card>
@@ -56,8 +56,8 @@ function CloudflareCard({ cf }: { cf: { token_configured: boolean; token_source:
           </>
         ) : (
           <>
-            <div className="text-muted-foreground">Not connected</div>
-            <Button asChild size="sm"><Link to="/connect">Connect Cloudflare</Link></Button>
+            <div className="text-muted-foreground">{cf.token_unreadable ? "Reconnect needed — the password changed" : "Not connected"}</div>
+            <Button asChild size="sm"><Link to="/connect">{cf.token_unreadable ? "Reconnect" : "Connect Cloudflare"}</Link></Button>
           </>
         )}
       </CardContent>

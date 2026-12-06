@@ -4,7 +4,7 @@ import type {
 } from "@shared/types";
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public field?: string) {
+  constructor(public status: number, public code: string, message: string, public field?: string, public data?: any) {
     super(message);
   }
 }
@@ -20,7 +20,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   try { data = await res.json(); } catch { /* non-JSON */ }
   if (!res.ok || data?.ok === false) {
     const e = data?.error ?? {};
-    throw new ApiError(res.status, e.code ?? "error", e.message ?? `Request failed (${res.status})`, e.field);
+    throw new ApiError(res.status, e.code ?? "error", e.message ?? `Request failed (${res.status})`, e.field, data);
   }
   return data as T;
 }

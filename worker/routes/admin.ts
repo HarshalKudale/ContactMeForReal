@@ -82,7 +82,7 @@ admin.get("/instance", async (c) => {
     auth_mode: authMode(env) === "access" ? "access" : "password",
     base_url: new URL(c.req.url).origin,
     default_retention_days: await getDefaultRetention(env),
-    cloudflare: { token_configured: source !== null, token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
+    cloudflare: { token_configured: source !== null, token_unreadable: await cfApi.tokenUnreadable(env), token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
     mappings: count?.n ?? 0,
   };
   return c.json({ ok: true, instance: info, version: VERSION });
@@ -161,15 +161,17 @@ admin.put("/cloudflare/token", async (c) => {
   if ((await cfApi.tokenSource(c.env)) === "env") {
     return err(c, 409, "token_from_secret", "A CF_API_TOKEN secret is set on this Worker and takes precedence. Remove it first to manage the token here.");
   }
-  const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { token?: unknown; account_id?: unknown } | null;
   const token = typeof body?.token === "string" ? body.token.trim() : "";
+  const accountId = typeof body?.account_id === "string" && /^[0-9a-f]{32}$/i.test(body.account_id) ? body.account_id : undefined;
   if (token.length < 20 || token.length > 200 || /\s/.test(token)) return err(c, 400, "invalid_token", "That doesn't look like a complete token. Copy it again.", "token");
   try {
-    const found = await cfApi.inspectToken(c.env, token);
-    await cfApi.saveToken(c.env, token);
+    const found = await cfApi.inspectToken(c.env, token, accountId);
+    await cfApi.saveToken(c.env, token, found.account.id);
     return c.json({ ok: true, ...found });
   } catch (e) {
     if (e instanceof cfApi.TokenCheckError) {
+      if (e.problem === "account") return c.json({ ok: false, error: { code: "choose_account", message: e.message, field: "account" }, accounts: e.accounts }, 400);
       const code = e.problem === "zone" ? "token_missing_zone" : e.problem === "routing" ? "token_missing_routing" : "token_rejected";
       return err(c, 400, code, e.message, e.problem);
     }

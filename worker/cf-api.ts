@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import type { DestinationAddress, SendingDomain } from "../shared/types";
+import { seal, unseal } from "./secret-box";
 
 const API = "https://api.cloudflare.com/client/v4";
 
@@ -23,24 +24,39 @@ interface CfEnvelope<T> {
 // ---- token: optional CF_API_TOKEN secret, else the one connected from the dashboard (D1) ----
 
 const TOKEN_KEY = "cf_api_token";
+const ACCOUNT_KEY = "cf_account_id";
 
 /** True for a real-looking secret value ("none"/blank placeholders from the deploy form don't count). */
 function usableToken(t: string | undefined): t is string {
   return !!t && t.trim().length > 8;
 }
 
-let tokenCache: { at: number; token: string | null } | null = null;
+let tokenCache: { at: number; token: string | null; unreadable: boolean } | null = null;
 
 export type TokenSource = "env" | "dashboard" | null;
 
-async function resolveToken(env: Env): Promise<{ token: string | null; source: TokenSource }> {
-  if (usableToken(env.CF_API_TOKEN)) return { token: env.CF_API_TOKEN.trim(), source: "env" };
+async function getSetting(env: Env, key: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
+  return row?.value ?? null;
+}
+
+async function putSetting(env: Env, key: string, value: string): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+  )
+    .bind(key, value, Date.now())
+    .run();
+}
+
+async function resolveToken(env: Env): Promise<{ token: string | null; source: TokenSource; unreadable: boolean }> {
+  if (usableToken(env.CF_API_TOKEN)) return { token: env.CF_API_TOKEN.trim(), source: "env", unreadable: false };
   // Very short TTL: another isolate may have connected/disconnected since we last looked.
   if (!tokenCache || Date.now() - tokenCache.at > 5_000) {
-    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(TOKEN_KEY).first<{ value: string }>();
-    tokenCache = { at: Date.now(), token: row?.value ?? null };
+    const stored = await getSetting(env, TOKEN_KEY);
+    const token = stored ? await unseal(env, stored, TOKEN_KEY) : null;
+    tokenCache = { at: Date.now(), token, unreadable: !!stored && token === null };
   }
-  return tokenCache.token ? { token: tokenCache.token, source: "dashboard" } : { token: null, source: null };
+  return tokenCache.token ? { token: tokenCache.token, source: "dashboard", unreadable: false } : { token: null, source: null, unreadable: tokenCache.unreadable };
 }
 
 export async function tokenSource(env: Env): Promise<TokenSource> {
@@ -51,27 +67,33 @@ export async function tokenConfigured(env: Env): Promise<boolean> {
   return (await tokenSource(env)) !== null;
 }
 
-export async function saveToken(env: Env, token: string): Promise<void> {
-  await env.DB.prepare(
-    "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-  )
-    .bind(TOKEN_KEY, token, Date.now())
-    .run();
+/** A token is saved but can't be opened (the admin password changed since it was connected). */
+export async function tokenUnreadable(env: Env): Promise<boolean> {
+  return (await resolveToken(env)).unreadable;
+}
+
+/** Stored encrypted (see secret-box.ts); the account is remembered so a token that spans several accounts stays pinned to one. */
+export async function saveToken(env: Env, token: string, accountId?: string | null): Promise<void> {
+  await putSetting(env, TOKEN_KEY, await seal(env, token, TOKEN_KEY));
+  if (accountId) await putSetting(env, ACCOUNT_KEY, accountId);
+  else await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(ACCOUNT_KEY).run();
   bustCaches();
 }
 
 export async function clearToken(env: Env): Promise<void> {
   await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(TOKEN_KEY).run();
+  await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(ACCOUNT_KEY).run();
   bustCaches();
 }
 
 /** Which required permission a candidate token is missing. */
-export type TokenProblem = "token" | "zone" | "routing";
+export type TokenProblem = "token" | "zone" | "routing" | "account";
 
 export class TokenCheckError extends Error {
   constructor(
     public problem: TokenProblem,
     message: string,
+    public accounts?: { id: string; name: string | null }[],
   ) {
     super(message);
   }
@@ -96,8 +118,8 @@ const isAuthError = (e: unknown) => e instanceof CfApiError && (e.status === 400
  * Check a candidate token before saving it, and say exactly which permission is missing:
  * Zone › Zone › Read (needed to list domains) and Account › Email Routing Addresses › Edit (list/add inboxes).
  */
-export async function inspectToken(env: Env, token: string): Promise<TokenInspection> {
-  const probe = { ...env, CF_API_TOKEN: token, CF_ACCOUNT_ID: env.CF_ACCOUNT_ID } as Env;
+export async function inspectToken(env: Env, token: string, accountId?: string): Promise<TokenInspection> {
+  const probe = { ...env, CF_API_TOKEN: token, CF_ACCOUNT_ID: accountId ?? env.CF_ACCOUNT_ID } as Env;
   try {
     let zones: Zone[];
     try {
@@ -108,7 +130,13 @@ export async function inspectToken(env: Env, token: string): Promise<TokenInspec
       throw e;
     }
     if (zones.length === 0) throw new TokenCheckError("zone", "This token doesn't cover any of your domains.");
-    const account = await resolveAccount(probe);
+    // A token can span several accounts; Email Routing inboxes belong to exactly one, so make the user pick.
+    const seen = new Map<string, { id: string; name: string | null }>();
+    for (const z of zones) seen.set(z.account.id, { id: z.account.id, name: z.account.name });
+    const accounts = [...seen.values()];
+    if (accountId && !seen.has(accountId) && !env.CF_ACCOUNT_ID) throw new TokenCheckError("account", "That account isn't covered by this token.", accounts);
+    if (!probe.CF_ACCOUNT_ID && accounts.length > 1) throw new TokenCheckError("account", "Which Cloudflare account does this site run on?", accounts);
+    const account = probe.CF_ACCOUNT_ID ? (seen.get(probe.CF_ACCOUNT_ID) ?? (await resolveAccount(probe))) : accounts[0];
     let addresses: Omit<DestinationAddress, "used_by">[];
     try {
       addresses = await listDestinations(probe);
@@ -174,12 +202,20 @@ let accountCache: { id: string; name: string | null } | null = null;
 export async function resolveAccount(env: Env): Promise<{ id: string; name: string | null }> {
   if (env.CF_ACCOUNT_ID?.trim()) return { id: env.CF_ACCOUNT_ID.trim(), name: null };
   if (accountCache) return accountCache;
-  // Zones carry their account, so Zone:Read is enough to discover it.
+  const pinned = await getSetting(env, ACCOUNT_KEY);
+  // Zones carry their account (and its name), so Zone:Read is enough to discover it.
   try {
     const zones = await listZones(env);
-    if (zones[0]) return (accountCache = { id: zones[0].account.id, name: zones[0].account.name });
-  } catch {
-    /* fall through to /accounts */
+    const accounts = new Map(zones.map((z) => [z.account.id, z.account.name] as const));
+    if (pinned) return (accountCache = { id: pinned, name: accounts.get(pinned) ?? null });
+    if (accounts.size === 1) {
+      const [id, name] = [...accounts][0];
+      return (accountCache = { id, name });
+    }
+    if (accounts.size > 1) throw new CfApiError("This token covers several Cloudflare accounts. Reconnect and pick one.", 400);
+  } catch (e) {
+    if (e instanceof CfApiError && e.status === 400 && /several/.test(e.message)) throw e;
+    if (pinned) return (accountCache = { id: pinned, name: null });
   }
   const r = await cf<{ id: string; name: string }[]>(env, "/accounts?per_page=5");
   if (r.result.length === 1) return (accountCache = { id: r.result[0].id, name: r.result[0].name });

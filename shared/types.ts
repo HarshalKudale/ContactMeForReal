@@ -119,7 +119,7 @@ export interface InstanceInfo {
   auth_mode: "password" | "access";
   base_url: string;
   default_retention_days: number;
-  cloudflare: { token_configured: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
+  cloudflare: { token_configured: boolean; token_unreadable: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
   mappings: number;
 }
 
