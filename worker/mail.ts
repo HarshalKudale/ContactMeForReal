@@ -1,8 +1,10 @@
 import type { Env } from "./env";
-import type { Inbox } from "../shared/types";
+import type { ForwardProvider, Inbox } from "../shared/types";
 import type { Fields } from "./payload";
 import { cleanLine } from "./payload";
 import { isEmail } from "./filters";
+import { sendViaResend } from "./resend-api";
+import { DEFAULT_SUBJECT } from "./inboxes";
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -34,8 +36,17 @@ export interface MailMeta {
   isTest?: boolean;
 }
 
+/** Webhooks and agents usually send their own headline. With the default subject, use it instead of "New message from". */
+export function subjectFor(inbox: Pick<Inbox, "subject_template" | "name">, fields: Fields): string {
+  if (inbox.subject_template === DEFAULT_SUBJECT) {
+    const own = fields.find(([k, v]) => /^(subject|title)$/i.test(k) && v.trim())?.[1];
+    if (own) return `[${cleanLine(inbox.name, 120)}] ${cleanLine(own, 160)}`;
+  }
+  return renderSubject(inbox.subject_template, inbox.name, fields);
+}
+
 export function composeSubmission(inbox: Inbox, fields: Fields, meta: MailMeta): Composed {
-  let subject = renderSubject(inbox.subject_template, inbox.name, fields);
+  let subject = subjectFor(inbox, fields);
   if (meta.isTest) subject = `[Test] ${subject}`;
   const rt = inbox.reply_to_field
     ? fields.find(([k]) => k.toLowerCase() === inbox.reply_to_field.toLowerCase())?.[1] ?? ""
@@ -93,7 +104,7 @@ export function describeError(e: unknown): DeliveryError {
 
 export const ERROR_HINTS: Record<string, string> = {
   E_RECIPIENT_PLAN_RESTRICTED:
-    "An address isn't a verified destination, and this Cloudflare account can only send to verified ones (that's the Workers Free plan). Verify it under Email Routing → Destination addresses, or choose the Free plan under Email forwarding if the account isn't on Workers Paid.",
+    "An address isn't a verified destination, and this Cloudflare account can only send to verified ones (that's the Workers Free plan). Verify it under Email Routing → Destination addresses, or, if the account is on Workers Paid, set the plan under Account settings → Cloudflare.",
   E_RECIPIENT_NOT_ALLOWED: "An address isn't allowed for this binding, or the sender domain isn't onboarded.",
   E_SENDER_DOMAIN_NOT_AVAILABLE: "The sender domain is not onboarded to Email Sending. Onboard it under Compute → Email Service → Email Sending.",
   E_SENDER_DOMAIN_NOT_CONFIGURED: "The sender domain has no Email Sending configuration.",
@@ -101,13 +112,21 @@ export const ERROR_HINTS: Record<string, string> = {
   E_RATE_LIMIT_EXCEEDED: "Cloudflare's per-zone sending rate limit was hit. Retry shortly.",
   E_DAILY_LIMIT_EXCEEDED: "Cloudflare's daily sending quota was reached.",
   E_RECIPIENT_SUPPRESSED: "An address is on Cloudflare's suppression list.",
+  E_RESEND_DOMAIN_NOT_VERIFIED: "The sender domain isn't verified in Resend. Add the DNS records Resend shows for it, then try again.",
+  E_RESEND_TEST_DOMAIN: "Resend only lets its test domain send to your own address. Use a domain you've verified in Resend.",
+  E_RESEND_BAD_KEY: "Resend didn't accept the API key. Create a new one and reconnect under Account settings → Resend.",
+  E_RESEND_RATE_LIMIT: "Resend's rate limit was hit. Try again in a moment.",
+  E_RESEND_QUOTA: "Your Resend sending quota is used up.",
 };
 
 export async function sendMail(
   env: Env,
-  m: { from: string; fromName: string; to: string[]; composed: Composed },
+  m: { provider: ForwardProvider; from: string; fromName: string; to: string[]; composed: Composed },
 ): Promise<{ messageId: string }> {
   const fromName = cleanLine(m.fromName, 80).replace(/[<>"\;:,@]/g, "");
+  if (m.provider === "resend") {
+    return sendViaResend(env, { from: m.from, fromName, to: m.to, subject: m.composed.subject, html: m.composed.html, text: m.composed.text, replyTo: m.composed.replyTo });
+  }
   return env.EMAIL.send({
     to: m.to,
     from: fromName ? { email: m.from, name: fromName } : m.from,

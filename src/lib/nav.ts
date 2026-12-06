@@ -4,7 +4,7 @@ export function safeReturn(raw: string | null | undefined): string | null {
   return raw;
 }
 
-/** Account settings → Cloudflare, remembering the page that asked for it so setup can send you straight back. */
-export function cloudflareSetupLink(returnTo: string): string {
-  return `/settings?tab=cloudflare&return=${encodeURIComponent(returnTo)}`;
+/** Account settings → the provider's tab, remembering the page that asked for it so setup can send you straight back. */
+export function providerSetupLink(provider: "cloudflare" | "resend", returnTo: string): string {
+  return `/settings?tab=${provider}&return=${encodeURIComponent(returnTo)}`;
 }

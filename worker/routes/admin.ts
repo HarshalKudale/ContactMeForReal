@@ -24,6 +24,8 @@ import { maybeRunMaintenance } from "../maintenance";
 import { getDefaultRetention, setDefaultRetention, setWorkersPlanSetting } from "../settings";
 import { forwardingPlan } from "../plan";
 import { forwardingProblem } from "../forwarding";
+import * as resend from "../resend-api";
+import { resendStatus } from "../resend-api";
 import * as cfApi from "../cf-api";
 import { CfApiError } from "../cf-api";
 import { canForward, deliverSubmission, forwardSubmission } from "../pipeline";
@@ -132,6 +134,7 @@ admin.get("/instance", async (c) => {
     base_url: new URL(c.req.url).origin,
     default_retention_days: await getDefaultRetention(env),
     cloudflare: { token_configured: source !== null, token_unreadable: await cfApi.tokenUnreadable(env), token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
+    resend: await resendStatus(env),
     forwarding: await forwardingPlan(env),
     inboxes: count?.n ?? 0,
   };
@@ -295,6 +298,47 @@ admin.post("/cloudflare/refresh", async (c) => {
 });
 
 
+// ---- Resend (optional email provider) -----------------------------------------------------
+
+function resendFailure(c: Parameters<typeof err>[0], e: unknown) {
+  if (e instanceof resend.ResendError) {
+    if (e.status === 401 || e.status === 403 || e.resendName === "validation_error" && /api key/i.test(e.message)) return err(c, 400, "key_rejected", "Resend didn't accept this key. Copy it again in full, or create a new one.", "key");
+    return err(c, 502, "resend_api", e.message);
+  }
+  return err(c, 500, "internal", e instanceof Error ? e.message : "Unexpected error");
+}
+
+/** Checks a key with Resend and, when asked, saves it (encrypted). The server re-validates on save. */
+async function handleResendKey(c: Context<{ Bindings: Env }>, save: boolean) {
+  if (save && (await resendStatus(c.env)).source === "env") {
+    return err(c, 409, "key_from_secret", "A RESEND_API_KEY secret is set on this Worker and takes precedence. Remove it first to manage the key here.");
+  }
+  const body = (await c.req.json().catch(() => null)) as { key?: unknown } | null;
+  const key = typeof body?.key === "string" ? body.key.trim() : "";
+  if (key.length < 20 || key.length > 200 || /\s/.test(key) || !key.startsWith("re_")) return err(c, 400, "invalid_key", "That doesn't look like a Resend API key (they start with re_). Copy it again.", "key");
+  try {
+    const found = await resend.inspectResendKey(c.env, key);
+    if (save) await resend.saveResendKey(c.env, key);
+    return c.json({ ok: true, ...found });
+  } catch (e) {
+    return resendFailure(c, e);
+  }
+}
+admin.post("/resend/key/check", (c) => handleResendKey(c, false));
+admin.put("/resend/key", (c) => handleResendKey(c, true));
+admin.delete("/resend/key", async (c) => {
+  if ((await resendStatus(c.env)).source === "env") return err(c, 409, "key_from_secret", "The key comes from a Worker secret; remove it with `wrangler secret delete RESEND_API_KEY`.");
+  await resend.clearResendKey(c.env);
+  return c.json({ ok: true });
+});
+admin.get("/resend/domains", async (c) => {
+  try {
+    return c.json({ ok: true, ...(await resend.listResendDomains(c.env)) });
+  } catch (e) {
+    return resendFailure(c, e);
+  }
+});
+
 // ---- forwarding rules ----------------------------------------------------------------------
 
 async function checkForwarding(c: Context<{ Bindings: Env }>, input: InboxInput, existing?: InternalInbox): Promise<Response | null> {
@@ -329,14 +373,14 @@ admin.post("/inboxes", async (c) => {
   // receiver_email / sender_domain / verified_at are legacy NOT NULL columns of the `mappings` table; see schema.ts.
   await c.env.DB.prepare(
     `INSERT INTO mappings (id, slug, name, description, status, mode, sender_email, sender_name, sender_domain, receiver_email, subject_template,
-       reply_to_field, forward_enabled, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
+       reply_to_field, forward_enabled, forward_provider, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
        daily_limit, retention_days, verified_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id, input.slug, input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name,
       input.sender_email.split("@")[1] ?? "", input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0,
-      JSON.stringify(input.forward_to), JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "",
+      input.forward_provider, JSON.stringify(input.forward_to), JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "",
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days, now, now,
     )
     .run();
@@ -368,12 +412,12 @@ admin.patch("/inboxes/:id", async (c) => {
   if (blocked) return blocked;
   await c.env.DB.prepare(
     `UPDATE mappings SET name=?, description=?, status=?, mode=?, sender_email=?, sender_name=?, sender_domain=?, subject_template=?,
-       reply_to_field=?, forward_enabled=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
+       reply_to_field=?, forward_enabled=?, forward_provider=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
        rate_limit_window=?, daily_limit=?, retention_days=?, updated_at=? WHERE id=?`,
   )
     .bind(
       input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name, input.sender_email.split("@")[1] ?? "",
-      input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0, JSON.stringify(input.forward_to),
+      input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0, input.forward_provider, JSON.stringify(input.forward_to),
       JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? existing._turnstile_secret,
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days,
       Date.now(), existing.id,
@@ -533,7 +577,7 @@ admin.post("/messages/:id/forward", async (c) => {
   if (r.status !== "received") return err(c, 400, "not_forwardable", "Only messages in the inbox can be forwarded, not spam.");
   const inbox = await getInboxById(c.env, r.inbox_id);
   if (!inbox) return err(c, 404, "not_found", "Inbox not found");
-  if (!canForward(inbox)) return err(c, 400, "forwarding_off", "Email copies aren't set up for this inbox. Turn them on in the inbox's Email copies tab.");
+  if (!canForward(inbox)) return err(c, 400, "forwarding_off", "Email copies aren't set up for this inbox. Turn them on in the inbox's Forward tab.");
   const message = rowToMessage(r);
   const fields = message.payload.filter(([k]) => k);
   const composed = composeSubmission(inbox, fields, { recordId: message.id, origin: message.origin, country: message.country, at: message.created_at, isTest: message.is_test });

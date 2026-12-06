@@ -1,6 +1,6 @@
 /** Plain-language explanations for the error codes shown on a message. */
 export const HINTS: Record<string, string> = {
-  E_RECIPIENT_PLAN_RESTRICTED: "An address isn't a verified destination. On the Workers Free plan Cloudflare only sends to verified addresses: verify it under Forwarding, or, if this account is on Workers Paid, set the plan in Settings.",
+  E_RECIPIENT_PLAN_RESTRICTED: "An address isn't a verified destination. On the Workers Free plan Cloudflare only sends to verified addresses: verify it in the inbox's Forward tab, or, if this account is on Workers Paid, set the plan under Account settings → Cloudflare.",
   E_RECIPIENT_NOT_ALLOWED: "An address isn't allowed, or the sender domain isn't onboarded to Email Sending.",
   E_SENDER_DOMAIN_NOT_AVAILABLE: "The sender domain isn't onboarded to Email Sending (Compute → Email Service → Email Sending → Onboard domain).",
   E_SENDER_DOMAIN_NOT_CONFIGURED: "The sender domain has no Email Sending configuration yet.",
@@ -8,6 +8,11 @@ export const HINTS: Record<string, string> = {
   E_RATE_LIMIT_EXCEEDED: "Cloudflare's per-zone sending rate was exceeded. Try again shortly.",
   E_DAILY_LIMIT_EXCEEDED: "Cloudflare's daily sending quota was reached.",
   E_RECIPIENT_SUPPRESSED: "An address is on Cloudflare's suppression list (e.g. after a bounce).",
+  E_RESEND_DOMAIN_NOT_VERIFIED: "The sender domain isn't verified in Resend. Add the DNS records Resend shows for it, then try again.",
+  E_RESEND_TEST_DOMAIN: "Resend only lets its test domain send to your own address. Use a domain you've verified in Resend.",
+  E_RESEND_BAD_KEY: "Resend didn't accept the API key. Create a new one and reconnect under Account settings → Resend.",
+  E_RESEND_RATE_LIMIT: "Resend's rate limit was hit. Try again in a moment.",
+  E_RESEND_QUOTA: "Your Resend sending quota is used up.",
   honeypot: "A hidden field was filled in, which is almost always a bot.",
   blocked_keyword: "A blocked keyword matched the content.",
   too_many_links: "More links than this inbox allows.",

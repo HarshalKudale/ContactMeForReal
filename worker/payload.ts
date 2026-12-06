@@ -73,9 +73,10 @@ function flatten(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (Array.isArray(v)) return v.map(flatten).join(", ");
+  // A list of plain values reads best on one line; anything nested is kept as indented JSON, so a webhook's object is readable.
+  if (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")) return v.map(flatten).join(", ");
   try {
-    return JSON.stringify(v);
+    return JSON.stringify(v, null, 2);
   } catch {
     return "";
   }

@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import type {
-  Analytics, ApiKey, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, SendingDomain, SessionInfo,
+  Analytics, ApiKey, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, ResendDomain, SendingDomain, SessionInfo,
 } from "@shared/types";
 
 export class ApiError extends Error {
@@ -72,6 +72,8 @@ export const MAIL_KEYS: unknown[][] = [["messages"], ["message"], ["inboxes"], [
 
 export const useDestinations = () =>
   q<{ configured: boolean; addresses: DestinationAddress[] }>(["destinations"], "/cloudflare/destinations", { retry: false });
+export const useResendDomains = () =>
+  q<{ configured: boolean; domains_readable: boolean; domains: ResendDomain[] }>(["resend-domains"], "/resend/domains", { retry: false });
 export const useDomains = () =>
   q<{ configured: boolean; domains: SendingDomain[]; zones: string[] }>(["domains"], "/cloudflare/domains", { retry: false });
 

@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import type { ApiKey, Filters, Inbox, InboxMode, InboxWithStats } from "../shared/types";
+import type { ApiKey, Filters, ForwardProvider, Inbox, InboxMode, InboxWithStats } from "../shared/types";
 import { DEFAULT_FILTERS } from "../shared/types";
 import { isEmail, normalizeFilters } from "./filters";
 import { normalizeOrigin } from "./origins";
@@ -18,6 +18,7 @@ export interface InboxRow {
   subject_template: string;
   reply_to_field: string;
   forward_enabled: number;
+  forward_provider: string;
   forward_to: string;
   allowed_origins: string;
   honeypot_field: string;
@@ -50,6 +51,7 @@ export function rowToInbox(r: InboxRow): InternalInbox {
     status: r.status,
     mode: r.mode,
     forward_enabled: !!r.forward_enabled,
+    forward_provider: r.forward_provider === "resend" ? "resend" : "cloudflare",
     forward_to: parseJson<string[]>(r.forward_to, []),
     sender_email: r.sender_email,
     sender_name: r.sender_name,
@@ -130,6 +132,7 @@ export interface InboxInput {
   mode: InboxMode;
   status: "active" | "paused";
   forward_enabled: boolean;
+  forward_provider: ForwardProvider;
   forward_to: string[];
   sender_email: string;
   sender_name: string;
@@ -198,6 +201,9 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
   // Email forwarding is optional. The addresses are kept while it's switched off, so turning it back on needs no retyping.
   const forward_enabled = pick("forward_enabled", existing?.forward_enabled ?? false);
   if (typeof forward_enabled !== "boolean") throw new ValidationError("forward_enabled must be true or false", "forward_enabled");
+  const providerIn = pick("forward_provider", existing?.forward_provider ?? "cloudflare");
+  if (providerIn !== "cloudflare" && providerIn !== "resend") throw new ValidationError("forward_provider must be 'cloudflare' or 'resend'", "forward_provider");
+  const forward_provider: ForwardProvider = providerIn;
   const toIn = pick("forward_to", existing?.forward_to ?? []);
   if (!Array.isArray(toIn)) throw new ValidationError("forward_to must be a list of email addresses", "forward_to");
   if (toIn.length > MAX_FORWARD_RECIPIENTS) throw new ValidationError(`At most ${MAX_FORWARD_RECIPIENTS} addresses`, "forward_to");
@@ -251,6 +257,7 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
     mode,
     status,
     forward_enabled,
+    forward_provider,
     forward_to,
     sender_email,
     sender_name,

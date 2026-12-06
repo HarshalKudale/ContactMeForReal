@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { migrate, migrateToInboxes } from "../worker/schema";
+import { addForwardProvider, migrate, migrateToInboxes } from "../worker/schema";
 import { splitStatements } from "../worker/sql";
 import { sqliteD1 } from "./helpers/d1";
 
@@ -86,12 +86,30 @@ describe("migration to inboxes", () => {
   it("builds a fresh database straight to the new shape", async () => {
     const { d1, raw } = sqliteD1();
     await migrate(d1);
-    expect(rows(raw, "SELECT value FROM settings WHERE key = 'schema_version'")[0].value).toBe("2");
+    expect(rows(raw, "SELECT value FROM settings WHERE key = 'schema_version'")[0].value).toBe("3");
     raw.prepare(
       `INSERT INTO mappings (id, slug, name, mode, sender_email, sender_domain, receiver_email, verified_at, created_at, updated_at)
        VALUES ('m1', 's', 'X', 'server', '', '', '', 0, 1, 1)`,
     ).run();
     raw.prepare("INSERT INTO messages (id, mapping_id, status, created_at) VALUES ('x', 'm1', 'received', 1)").run();
     expect(() => raw.prepare("INSERT INTO messages (id, mapping_id, status, created_at) VALUES ('y', 'm1', 'sent', 1)").run()).toThrow(); // old status is gone
+  });
+});
+
+describe("migration to forward providers (v3)", () => {
+  it("keeps every existing inbox on Cloudflare, on a fresh database and when upgraded", async () => {
+    const { d1, raw } = await v1Database();
+    await migrate(d1);
+    expect(rows(raw, "SELECT forward_provider FROM mappings")[0].forward_provider).toBe("cloudflare");
+    const fresh = sqliteD1();
+    await migrate(fresh.d1);
+    expect(rows(fresh.raw, "PRAGMA table_info(mappings)").some((c) => c.name === "forward_provider")).toBe(true);
+  });
+
+  it("is safe to run again", async () => {
+    const { d1 } = await v1Database();
+    await migrate(d1);
+    await addForwardProvider(d1);
+    await addForwardProvider(d1);
   });
 });

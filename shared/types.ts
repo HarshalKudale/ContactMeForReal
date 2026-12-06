@@ -46,7 +46,10 @@ export const DEFAULT_FILTERS: Filters = {
   requireValidReplyTo: false,
 };
 
-/** One inbox: a place where one form (or backend) delivers messages. Optionally forwards a copy by email. */
+/** Who sends the email copies. More ways to forward (chat, push) can sit beside these later. */
+export type ForwardProvider = "cloudflare" | "resend";
+
+/** One inbox: a place where a form, a backend, a webhook or an agent delivers messages. Optionally forwards a copy by email. */
 export interface Inbox {
   id: string;
   /** The random id in the public address `/v1/send/<slug>`. */
@@ -57,6 +60,8 @@ export interface Inbox {
   mode: InboxMode;
   /** Email forwarding is optional. When off, messages only land in this inbox. */
   forward_enabled: boolean;
+  /** Which service sends the email copies. */
+  forward_provider: ForwardProvider;
   /** Addresses that get a copy of every message while forwarding is on. */
   forward_to: string[];
   /** The address forwarded mail comes from (on a domain onboarded for Email Sending). "" until forwarding is set up. */
@@ -144,6 +149,7 @@ export interface InstanceInfo {
   base_url: string;
   default_retention_days: number;
   cloudflare: { token_configured: boolean; token_unreadable: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
+  resend: { configured: boolean; unreadable: boolean; source: "env" | "dashboard" | null };
   forwarding: {
     /** What the dashboard setting says. */
     plan_setting: WorkersPlanSetting;
@@ -207,3 +213,10 @@ export interface OnboardedDomain {
 }
 
 export const RESERVED_FIELDS = ["cf-turnstile-response", "_redirect"] as const;
+
+/** A sending domain in the connected Resend account. `verified` means Resend will send from it. */
+export interface ResendDomain {
+  name: string;
+  status: string;
+  verified: boolean;
+}

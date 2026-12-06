@@ -109,7 +109,7 @@ export function MessageReader({ id, inboxes, onClose }: { id: string; inboxes: I
 
           {rest.length > 0 && (
             <section className="rounded-lg border">
-              <h3 className="border-b px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Form fields</h3>
+              <h3 className="border-b px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Fields</h3>
               <dl className="divide-y">
                 {rest.map(([k, v], i) => (
                   <div key={`${k}-${i}`} className="grid gap-1 px-4 py-2.5 text-sm sm:grid-cols-[150px_1fr] sm:gap-4">

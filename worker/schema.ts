@@ -19,6 +19,7 @@ import init from "../migrations/0001_init.sql";
 export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<void> }[] = [
   { version: 1, run: (db) => runStatements(db, splitStatements(init)) },
   { version: 2, run: migrateToInboxes },
+  { version: 3, run: addForwardProvider },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -108,6 +109,12 @@ export async function migrateToInboxes(db: D1Database): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(mapping_id, read_at, created_at DESC)",
     ]);
   }
+}
+
+/** Version 3: which service sends an inbox's email copies. Every existing inbox keeps using Cloudflare. */
+export async function addForwardProvider(db: D1Database): Promise<void> {
+  if ((await columnsOf(db, "mappings")).has("forward_provider")) return;
+  await db.prepare("ALTER TABLE mappings ADD COLUMN forward_provider TEXT NOT NULL DEFAULT 'cloudflare'").run();
 }
 
 async function currentVersion(db: D1Database): Promise<number> {

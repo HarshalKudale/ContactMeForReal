@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import type { ForwardStatus, MessageStatus } from "../shared/types";
 import type { InternalInbox } from "./inboxes";
 import type { Fields } from "./payload";
-import { composeSubmission, describeError, renderSubject, sendMail, ERROR_HINTS, type Composed, type DeliveryError } from "./mail";
+import { composeSubmission, describeError, subjectFor, sendMail, ERROR_HINTS, type Composed, type DeliveryError } from "./mail";
 import { uuid } from "./crypto";
 
 export interface SubmissionMeta {
@@ -42,7 +42,7 @@ export async function recordMessage(env: Env, r: RecordInput): Promise<string> {
       r.meta.isTest ? 1 : 0,
       r.error?.code ?? null,
       r.error?.message ?? null,
-      (r.subject ?? renderSubject(r.inbox.subject_template, r.inbox.name, r.fields)).slice(0, 300),
+      (r.subject ?? subjectFor(r.inbox, r.fields)).slice(0, 300),
       r.replyTo ?? null,
       JSON.stringify(r.fields),
       r.meta.visitorHash,
@@ -88,7 +88,7 @@ export interface ForwardOutcome {
 export async function forwardSubmission(env: Env, inbox: InternalInbox, messageId: string, composed: Composed): Promise<ForwardOutcome> {
   const to = [...inbox.forward_to];
   try {
-    const res = await sendMail(env, { from: inbox.sender_email, fromName: inbox.sender_name || inbox.name, to, composed });
+    const res = await sendMail(env, { provider: inbox.forward_provider, from: inbox.sender_email, fromName: inbox.sender_name || inbox.name, to, composed });
     await env.DB.prepare(
       "UPDATE messages SET forward_status = 'sent', forward_from = ?, forward_to = ?, email_id = ?, forward_error_code = NULL, forward_error_message = NULL WHERE id = ?",
     )

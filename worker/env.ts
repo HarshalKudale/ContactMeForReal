@@ -18,6 +18,8 @@ export interface Env {
 
   // Secrets
   CF_API_TOKEN?: string;
+  /** Optional: use this Resend API key instead of connecting one from the dashboard. */
+  RESEND_API_KEY?: string;
 
   // Vars
   ACCESS_TEAM_DOMAIN?: string;
@@ -25,6 +27,8 @@ export interface Env {
   CF_ACCOUNT_ID?: string;
   /** Only for local development and tests: point the Cloudflare API client at a fake. Leave unset in production. */
   CF_API_BASE?: string;
+  /** Only for local development and tests: point the Resend client at a fake. Leave unset in production. */
+  RESEND_API_BASE?: string;
   DEFAULT_RETENTION_DAYS?: string;
 }
 

@@ -2,8 +2,8 @@
 
 # MailLess
 
-**An inbox for your contact forms. No email account in the middle.**
-Your form posts to a URL; the message lands in a mail-style inbox in your own Cloudflare account. Email copies are optional.
+**An inbox for your contact forms, webhooks and AI agents. No email account in the middle.**
+Anything that can POST to a URL lands in a mail-style inbox in your own Cloudflare account. Email copies are optional.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/ContactMeForReal)
 
@@ -21,17 +21,29 @@ Messages are stored in a D1 database in **your own** Cloudflare account and read
 client: folders, unread counts, search, a reading pane, stars, a spam folder, reply by email. There is no shared service and no
 third party.
 
-**Email is optional.** If you also want a copy in your real mailbox, turn on *Email copies* for an inbox and pick the addresses.
+**Email is optional.** If you also want a copy in your real mailbox, turn on *Forward → Email* for an inbox and pick the addresses.
 Nothing else changes: the inbox stays the source of truth, and a failed email never loses a message.
+
+## Not just forms: webhooks and agents
+
+Every inbox is just a URL that accepts a POST. Make a **server** inbox, give its URL and secret key to an automation, a CI job, a cron script or an AI agent, and it gets its own inbox for reports and notifications.
+
+```bash
+curl -X POST https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID \
+  -H "Authorization: Bearer cmfr_…" -H "Content-Type: application/json" \
+  -d '{"title":"Nightly report","message":"All 42 checks passed.","results":{"passed":42,"failed":0}}'
+```
+
+- No fields are required for a server inbox. A `title` (or `subject`) becomes the subject, `message` / `body` / `text` / `report` / `summary` the text, and everything else is listed under it. Nested objects are kept as indented JSON.
+- Limits: 64 KiB per request, 50 top-level fields.
+- The key goes in an `Authorization: Bearer` header, so a sender that can't set headers (some webhook providers) can't post to a server inbox yet. Bodies are shown as plain text, not rendered Markdown.
 
 ## What you get
 
 - **Inboxes**: one per form or app, each with its own address (`POST /v1/send/:id`), keys, allowed websites, limits and filters.
 - **A mail client for them**: all-inboxes view, per-inbox view, unread / starred / spam, search, mark all read, reply, delete. Works on a phone.
 - **No Cloudflare token needed to start.** Deploy, set a password, create an inbox, paste the snippet. That's it.
-- **Optional email copies** to one or more addresses per inbox. Cloudflare only needs to be connected for this.
-  - On **Workers Paid**, copies can go to any address.
-  - On **Workers Free**, Cloudflare only sends to *verified* addresses, so each new address gets a verification link, and the dashboard shows who has confirmed.
+- **Optional forwarding** under each inbox's **Forward** tab. Today that is email, sent with either **Cloudflare Email** or **Resend** (see below). Other destinations can sit next to it later.
 - **Ingest API**: JSON, `application/x-www-form-urlencoded` or `multipart/form-data` (a plain HTML `<form>` works).
 - **Spam protection**: honeypot, Turnstile, origin allow-list, rate limits, daily cap and content filters. Blocked messages go to **Spam**, not to you.
 - **Insights**: volume over time, what was blocked, how email copies went, top websites and countries.
@@ -49,13 +61,23 @@ Nothing else changes: the inbox stays the source of truth, and a failed email ne
 
    **Create your first inbox.** Name it and enter your website. You get a snippet to paste into your site straight away, and you're live. The last screen asks if you'd also like email copies: *Open inbox* skips it, *Yes, set up email* takes you to the inbox's Email tab.
 
-### Email copies (optional)
+### Forward by email (optional)
 
-Turn them on per inbox, under *Inbox settings → Email*. Without a Cloudflare connection that tab shows **Configure Cloudflare** ("requires a domain"), which takes you to *Account settings → Cloudflare* and brings you straight back when you're done:
+Turn it on per inbox, under *Inbox settings → Forward → Email*. Choose who sends: **Cloudflare Email** or **Resend**. The **From** part (domain and sender name) is the same for both; only the **To** part depends on the provider. A provider that isn't connected shows **Configure Cloudflare** / **Configure Resend**, which takes you to *Account settings* and brings you straight back when you're done.
+
+#### With Cloudflare Email
 
 1. **Connect Cloudflare** (about a minute). Click **Create token on Cloudflare**; it opens the token page with the permissions filled in (see your domains, add and list verified addresses, set up domains for sending). The token box is already waiting when you come back (with the link again, in case you closed the tab). Paste the token and the check starts by itself, then you land back on the inbox. The token is stored encrypted in D1 with a random key that is also kept in D1: that keeps it out of the dashboard, logs and ordinary queries, but someone who can read your whole database can read the token, so give it only the permissions listed. A `CF_API_TOKEN` Worker secret also works and takes precedence.
 2. **From:** pick one of your Cloudflare domains and a sender name (`contact@example.com`). If the domain isn't onboarded for *Email Sending* yet, one button does it for you (the same as *Email Sending → Onboard Domain*). Cloudflare adds the DNS records itself, which can take a few minutes. A `workers.dev` address can't be a sender, and the domain must use Cloudflare DNS.
 3. **To:** pick from your verified addresses or add a new one. On Workers Free, a new address shows *Email needs to be verified*; press **Verify**, Cloudflare emails it a link, then **Check again**. On Workers Paid any address works and there is nothing to verify.
+
+#### With Resend
+
+1. **Connect Resend** (*Account settings → Resend*). Click **Create API key on Resend**, paste the key and it is checked by itself. Use *Full access* so MailLess can list your domains; a *Sending access* key also works, you just type the sender domain yourself. A `RESEND_API_KEY` Worker secret works too and takes precedence.
+2. **From:** pick a domain that is verified in your Resend account (domains that aren't are marked, with a link to verify them) and a sender name.
+3. **To:** any address. Resend doesn't need recipients verified one by one, so there is no verify step.
+
+#### Cloudflare plan
 
 **Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the message shows what to fix and you can retry from the message.
 

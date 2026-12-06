@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { KeyRound, Loader2, PlugZap, SlidersHorizontal } from "lucide-react";
+import { KeyRound, Loader2, PlugZap, Send, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/page-header";
 import { api, useApiMutation, useInstance } from "@/lib/api";
 import { ChangePasswordCard } from "@/components/change-password-card";
 import { CloudflareConnect } from "@/components/cloudflare-connect";
+import { ResendConnect } from "@/components/resend-connect";
 import { PlanCard, VerifiedAddresses } from "@/components/cloudflare-account";
 import { safeReturn } from "@/lib/nav";
 
@@ -36,13 +37,13 @@ function RetentionSetting({ days }: { days: number }) {
   );
 }
 
-type Tab = "general" | "access" | "cloudflare";
+type Tab = "general" | "access" | "cloudflare" | "resend";
 
 export default function SettingsPage() {
   const { data } = useInstance();
   const [params, setParams] = useSearchParams();
   const t = params.get("tab");
-  const tab: Tab = t === "cloudflare" || t === "access" ? t : "general";
+  const tab: Tab = t === "cloudflare" || t === "access" || t === "resend" ? t : "general";
   const returnTo = safeReturn(params.get("return"));
   const i = data?.instance;
   if (!i) return <Skeleton className="h-96" />;
@@ -54,6 +55,7 @@ export default function SettingsPage() {
           <TabsTrigger value="general" className="gap-1.5"><SlidersHorizontal className="size-3.5" /> General</TabsTrigger>
           <TabsTrigger value="access" className="gap-1.5"><KeyRound className="size-3.5" /> Dashboard access</TabsTrigger>
           <TabsTrigger value="cloudflare" className="gap-1.5"><PlugZap className="size-3.5" /> Cloudflare</TabsTrigger>
+          <TabsTrigger value="resend" className="gap-1.5"><Send className="size-3.5" /> Resend</TabsTrigger>
         </TabsList>
 
         {/* Every tab is a stack of cards: a title, one line saying what it does, then the controls. */}
@@ -88,6 +90,16 @@ export default function SettingsPage() {
             <CardContent><CloudflareConnect returnTo={returnTo} /></CardContent>
           </Card>
           {i.cloudflare.token_configured && <><PlanCard /><VerifiedAddresses /></>}
+        </TabsContent>
+
+        <TabsContent value="resend" className="space-y-6 pt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">Resend connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
+              <CardDescription>An alternative way to send email copies. Resend sends to any address from a domain you've verified with them, so there are no addresses to verify one by one.</CardDescription>
+            </CardHeader>
+            <CardContent><ResendConnect returnTo={returnTo} /></CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </>

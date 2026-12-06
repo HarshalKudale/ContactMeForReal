@@ -10,14 +10,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/tag-input";
-import { useDomains } from "@/lib/api";
-import { DEFAULT_FILTERS, type Filters, type Inbox, type InboxMode } from "@shared/types";
+import { useDomains, useResendDomains } from "@/lib/api";
+import { DEFAULT_FILTERS, type Filters, type ForwardProvider, type Inbox, type InboxMode } from "@shared/types";
 import { cn } from "@/lib/utils";
 
 export interface Draft {
   name: string; description: string; mode: InboxMode;
   /** Optional email forwarding. The addresses are kept while it's off. */
-  forward_enabled: boolean; forward_to: string[];
+  forward_enabled: boolean; forward_provider: ForwardProvider; forward_to: string[];
   sender_local: string; sender_domain: string; sender_name: string;
   subject_template: string; reply_to_field: string;
   allowed_origins: string[]; honeypot_field: string; turnstile_secret: string;
@@ -27,7 +27,7 @@ export interface Draft {
 
 export const emptyDraft = (): Draft => ({
   name: "", description: "", mode: "browser",
-  forward_enabled: false, forward_to: [],
+  forward_enabled: false, forward_provider: "cloudflare", forward_to: [],
   sender_local: "contact", sender_domain: "", sender_name: "",
   subject_template: "[{{inbox}}] New message from {{name}}", reply_to_field: "email",
   allowed_origins: [], honeypot_field: "website", turnstile_secret: "",
@@ -39,7 +39,7 @@ export function inboxToDraft(m: Inbox): Draft {
   const [local, ...rest] = m.sender_email.split("@");
   return {
     name: m.name, description: m.description, mode: m.mode,
-    forward_enabled: m.forward_enabled, forward_to: m.forward_to,
+    forward_enabled: m.forward_enabled, forward_provider: m.forward_provider, forward_to: m.forward_to,
     sender_local: local || "contact", sender_domain: rest.join("@"), sender_name: m.sender_name,
     subject_template: m.subject_template, reply_to_field: m.reply_to_field,
     allowed_origins: m.allowed_origins, honeypot_field: m.honeypot_field, turnstile_secret: m.turnstile_secret,
@@ -54,7 +54,7 @@ export const senderEmail = (d: Draft) => (d.sender_domain.trim() ? `${d.sender_l
 export function draftToBody(d: Draft) {
   return {
     name: d.name.trim(), description: d.description.trim(), mode: d.mode,
-    forward_enabled: d.forward_enabled, forward_to: d.forward_to,
+    forward_enabled: d.forward_enabled, forward_provider: d.forward_provider, forward_to: d.forward_to,
     sender_email: senderEmail(d), sender_name: d.sender_name.trim(),
     subject_template: d.subject_template, reply_to_field: d.reply_to_field.trim(),
     allowed_origins: d.mode === "browser" ? d.allowed_origins : [],
@@ -75,10 +75,14 @@ export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean 
   return (
       <Field>
         <FieldLabel>Where will messages come from?</FieldLabel>
-        <RadioGroup value={d.mode} onValueChange={(v) => set({ mode: v as InboxMode, rate_limit_max: v === "server" ? "60" : "5" })} className="grid gap-3 sm:grid-cols-2" disabled={locked}>
+        <RadioGroup value={d.mode} onValueChange={(v) => set({
+          mode: v as InboxMode, rate_limit_max: v === "server" ? "60" : "5",
+          // A form needs to be filled in properly; a webhook or agent sends whatever shape it has.
+          filters: { ...d.filters, requiredFields: v === "server" ? [] : ["email", "message"] },
+        })} className="grid gap-3 sm:grid-cols-2" disabled={locked}>
           {([
             ["browser", Globe, "A form on my website", "Visitors fill it in on your site"],
-            ["server", KeyRound, "My own server or app", "Sends with a secret key"],
+            ["server", KeyRound, "A webhook, server or AI agent", "Posts JSON with a secret key"],
           ] as const).map(([v, Icon, title, text]) => (
             <label key={v} htmlFor={`mode-${v}`} className={cn("flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors", d.mode === v ? "border-primary bg-primary/5" : "hover:bg-muted/50", locked && "cursor-not-allowed opacity-70")}>
               <RadioGroupItem value={v} id={`mode-${v}`} className="mt-1" />
@@ -119,12 +123,25 @@ export function BasicsSection({ d, set, modeLocked, formId }: SectionProps & { m
 
 const OTHER = "__other__";
 
+/** The domains an inbox can send from, as the chosen provider sees them. */
+function useSenderDomains(provider: ForwardProvider) {
+  const cf = useDomains();
+  const rs = useResendDomains();
+  if (provider === "resend") {
+    const verified = rs.data?.domains.filter((x) => x.verified).map((x) => x.name) ?? [];
+    const others = rs.data?.domains.filter((x) => !x.verified).map((x) => x.name) ?? [];
+    return { isLoading: rs.isLoading, ready: verified, others, readableList: !!rs.data?.configured && !!rs.data.domains_readable, readyLabel: "Verified in Resend", othersLabel: "Not verified yet" };
+  }
+  const ready = cf.data?.domains.filter((x) => x.enabled).map((x) => x.name) ?? [];
+  const others = (cf.data?.zones ?? []).filter((z) => !ready.includes(z));
+  return { isLoading: cf.isLoading, ready, others, readableList: !!cf.data?.configured, readyLabel: "Ready to send", othersLabel: "Your domains" };
+}
+
+/** Where copies come from. The same two fields for every provider; only the list of domains offered depends on who sends. */
 export function SenderSection({ d, set }: SectionProps) {
-  const { data, isLoading } = useDomains();
-  const ready = data?.domains.filter((x) => x.enabled).map((x) => x.name) ?? [];
-  const others = (data?.zones ?? []).filter((z) => !ready.includes(z));
+  const { isLoading, ready, others, readableList, readyLabel, othersLabel } = useSenderDomains(d.forward_provider);
   const options = [...ready, ...others];
-  const listed = !!data?.configured && options.length > 0;
+  const listed = readableList && options.length > 0;
   const known = options.includes(d.sender_domain);
   const [typing, setTyping] = useState(false);
   const showInput = !listed || typing || (!!d.sender_domain && !known);
@@ -139,8 +156,8 @@ export function SenderSection({ d, set }: SectionProps) {
               <Select value={showInput ? OTHER : d.sender_domain} onValueChange={(v) => { if (v === OTHER) { setTyping(true); set({ sender_domain: "" }); } else { setTyping(false); set({ sender_domain: v }); } }}>
                 <SelectTrigger id="sender-domain"><SelectValue placeholder="Choose a domain" /></SelectTrigger>
                 <SelectContent>
-                  {ready.length > 0 && <SelectGroup><SelectLabel>Ready to send</SelectLabel>{ready.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectGroup>}
-                  {others.length > 0 && <SelectGroup><SelectLabel>Your domains</SelectLabel>{others.map((z) => <SelectItem key={z} value={z}>{z}</SelectItem>)}</SelectGroup>}
+                  {ready.length > 0 && <SelectGroup><SelectLabel>{readyLabel}</SelectLabel>{ready.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectGroup>}
+                  {others.length > 0 && <SelectGroup><SelectLabel>{othersLabel}</SelectLabel>{others.map((z) => <SelectItem key={z} value={z}>{z}</SelectItem>)}</SelectGroup>}
                   <SelectItem value={OTHER}>Another domain…</SelectItem>
                 </SelectContent>
               </Select>

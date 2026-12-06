@@ -18,14 +18,15 @@ import { PageHeader } from "@/components/page-header";
 import { BasicsSection, ContentSection, FiltersSection, SecuritySection, draftToBody, inboxToDraft, type Draft } from "@/components/inbox-form";
 import { api, MAIL_KEYS, timeAgo, useApiMutation, useInbox, useInstance } from "@/lib/api";
 
-const emptyForProblem = { forward_enabled: false, forward_to: [], sender_domain: "", sender_local: "" } as unknown as Draft;
+const emptyForProblem = { forward_enabled: false, forward_provider: "cloudflare", forward_to: [], sender_domain: "", sender_local: "" } as unknown as Draft;
 
 export default function InboxSettings() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "forwarding" ? "email" : (params.get("tab") ?? "connect"); // ("forwarding" was this tab's old name)
+  const rawTab = params.get("tab");
+  const tab = rawTab === "forwarding" || rawTab === "email" ? "forward" : (rawTab ?? "connect"); // (this tab used to be called Email Copies, then Email)
   const { data, isLoading } = useInbox(id);
   const { data: instance } = useInstance();
   const [d, setD] = useState<Draft | null>(null);
@@ -34,7 +35,12 @@ export default function InboxSettings() {
   const [revoke, setRevoke] = useState<string | null>(null);
 
   const m = data?.inbox;
-  useEffect(() => { if (m) setD(inboxToDraft(m)); }, [m?.updated_at, m?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!m) return;
+    const d0 = inboxToDraft(m);
+    const chosen = params.get("provider"); // set when coming back from connecting a provider
+    setD(chosen === "cloudflare" || chosen === "resend" ? { ...d0, forward_provider: chosen } : d0);
+  }, [m?.updated_at, m?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = [["inbox", id], ...MAIL_KEYS, ["instance"]];
   const patch = useApiMutation((body: unknown) => api(`/inboxes/${id}`, { method: "PATCH", body }), refresh);
@@ -43,7 +49,7 @@ export default function InboxSettings() {
   const addKey = useApiMutation((name: string) => api<{ api_key: string }>(`/inboxes/${id}/keys`, { method: "POST", body: { name } }), refresh);
   const delKey = useApiMutation((keyId: string) => api(`/inboxes/${id}/keys/${keyId}`, { method: "DELETE" }), refresh);
 
-  const emailProblem = useEmailProblem(d ?? emptyForProblem, { enabled: !!m?.forward_enabled, to: m?.forward_to ?? [] });
+  const emailProblem = useEmailProblem(d ?? emptyForProblem, { enabled: !!m?.forward_enabled, to: m?.forward_to ?? [], provider: m?.forward_provider ?? "cloudflare" });
 
   if (isLoading || !m || !d) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-96" /></div>;
 
@@ -85,7 +91,7 @@ export default function InboxSettings() {
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <TabsList>
           <TabsTrigger value="connect">Connect</TabsTrigger>
-          <TabsTrigger value="email">Email</TabsTrigger>
+          <TabsTrigger value="forward">Forward</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
 
@@ -122,9 +128,9 @@ export default function InboxSettings() {
           )}
         </TabsContent>
 
-        <TabsContent value="email" className="space-y-6 pt-4">
+        <TabsContent value="forward" className="space-y-6 pt-4">
           <Card>
-            <CardHeader><CardTitle className="text-base">Email copies</CardTitle><CardDescription>Optional. The inbox is the source of truth; this just also emails each new message.</CardDescription></CardHeader>
+            <CardHeader><CardTitle className="text-base">Email</CardTitle><CardDescription>Optional. The inbox keeps every message; this also emails a copy of each new one. More ways to forward (chat apps, push) can sit next to it later.</CardDescription></CardHeader>
             <CardContent><EmailCopies d={d} set={set} /></CardContent>
           </Card>
         </TabsContent>

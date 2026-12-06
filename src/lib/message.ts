@@ -11,7 +11,7 @@ export function senderOf(m: MessageRecord): { name: string; email: string; label
 
 /** The visitor's actual message: the usual field names first, otherwise the longest value. */
 export function bodyOf(m: MessageRecord): string {
-  const named = field(m, /^(message|body|text|comments?|details|question|feedback|description|content)$/i);
+  const named = field(m, /^(message|body|text|report|summary|comments?|details|question|feedback|description|content|markdown)$/i);
   if (named) return named;
   return m.payload.map(([, v]) => v).sort((a, b) => b.length - a.length)[0] ?? "";
 }

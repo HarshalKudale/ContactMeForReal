@@ -52,7 +52,7 @@ describe("payload parsing", () => {
   const post = (body: string, type: string) => new Request("https://x/v1/send/a", { method: "POST", body, headers: { "content-type": type } });
   it("parses json, drops hostile keys, flattens values", async () => {
     const p = await parsePayload(post(JSON.stringify({ name: "A", "bad key!": "x", tags: ["a", "b"], n: 3, nested: { a: 1 } }), "application/json"));
-    expect(Object.fromEntries(p.fields)).toEqual({ name: "A", tags: "a, b", n: "3", nested: '{"a":1}' });
+    expect(Object.fromEntries(p.fields)).toEqual({ name: "A", tags: "a, b", n: "3", nested: '{\n  "a": 1\n}' });
   });
   it("is not vulnerable to __proto__ keys", async () => {
     const p = await parsePayload(post('{"__proto__":{"polluted":true},"a":"1"}', "application/json"));
