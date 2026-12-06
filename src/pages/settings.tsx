@@ -1,9 +1,10 @@
-import { useState } from "react";
-import { CheckCircle2, ExternalLink, Loader2, ShieldAlert, ShieldCheck, Unplug, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CheckCircle2, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ConnectCloudflare } from "@/components/connect-cloudflare";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
@@ -13,41 +14,23 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return <div className="flex items-start justify-between gap-4 border-b py-3 text-sm last:border-0"><span className="text-muted-foreground">{label}</span><span className="text-right">{children}</span></div>;
 }
 
-function ConnectCloudflare({ source }: { source: "env" | "dashboard" | null }) {
-  const [token, setToken] = useState("");
-  const invalidate = [["instance"], ["destinations"], ["domains"]];
-  const connect = useApiMutation((t: string) => api("/cloudflare/token", { method: "PUT", body: { token: t } }), invalidate);
-  const disconnect = useApiMutation(() => api("/cloudflare/token", { method: "DELETE" }), invalidate);
-
-  if (source === "env") {
-    return <p className="pt-3 text-xs text-muted-foreground">The token comes from the <code>CF_API_TOKEN</code> Worker secret. Remove that secret (<code>wrangler secret delete CF_API_TOKEN</code>) if you'd rather manage it here.</p>;
-  }
-  if (source === "dashboard") {
-    return (
-      <div className="pt-3">
-        <Button variant="outline" size="sm" disabled={disconnect.isPending} onClick={async () => {
-          try { await disconnect.mutateAsync(undefined as never); toast.success("Cloudflare disconnected"); } catch (e) { toast.error((e as Error).message); }
-        }}>{disconnect.isPending ? <Loader2 className="animate-spin" /> : <Unplug />} Disconnect</Button>
-      </div>
-    );
-  }
+function RetentionSetting({ days }: { days: number }) {
+  const [value, setValue] = useState(String(days));
+  useEffect(() => setValue(String(days)), [days]);
+  const save = useApiMutation((d: number) => api("/settings", { method: "PUT", body: { default_retention_days: d } }), [["instance"]]);
+  const n = Number(value);
+  const valid = value.trim() !== "" && Number.isInteger(n) && n >= 0 && n <= 3650;
   return (
-    <form className="space-y-3 pt-3 text-sm" onSubmit={async (e) => {
+    <form className="space-y-2 pt-3" onSubmit={async (e) => {
       e.preventDefault();
-      try { await connect.mutateAsync(token.trim()); setToken(""); toast.success("Cloudflare connected"); } catch (err) { toast.error((err as Error).message); }
+      try { await save.mutateAsync(n); toast.success("Retention saved"); } catch (err) { toast.error((err as Error).message); }
     }}>
-      <div className="flex items-center gap-1 text-amber-600"><ShieldAlert className="size-4" /> Not connected. You can still create mappings, but you'd have to type addresses and domains by hand.</div>
-      <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-        <li>
-          <a className="inline-flex items-center gap-1 underline" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">Create an API token <ExternalLink className="size-3" /></a>
-          {" "}(<i>Create Custom Token</i>) with <b>Account › Email Routing Addresses › Edit</b>, <b>Zone › Zone › Read</b> and <b>Zone › Email Sending › Read</b> (all zones).
-        </li>
-        <li>Paste it here. It's checked against Cloudflare, then stored in this Worker's D1 database. It's never sent back to the browser.</li>
-      </ol>
-      <div className="flex max-w-xl gap-2">
-        <Input type="password" autoComplete="off" spellCheck={false} placeholder="Cloudflare API token" value={token} onChange={(e) => setToken(e.target.value)} required />
-        <Button type="submit" disabled={connect.isPending || token.trim().length < 20}>{connect.isPending && <Loader2 className="animate-spin" />} Connect</Button>
+      <label className="text-sm text-muted-foreground" htmlFor="retention">Keep message records for (days, 0 = forever)</label>
+      <div className="flex max-w-xs gap-2">
+        <Input id="retention" inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} />
+        <Button type="submit" variant="outline" disabled={!valid || save.isPending || n === days}>{save.isPending && <Loader2 className="animate-spin" />} Save</Button>
       </div>
+      <p className="text-xs text-muted-foreground">Old records are purged automatically. A mapping can override this on its own settings tab.</p>
     </form>
   );
 }
@@ -66,7 +49,7 @@ export default function SettingsPage() {
             <Row label="Endpoint base URL"><code className="text-xs">{i.base_url}</code></Row>
             <Row label="Version">v{data?.version}</Row>
             <Row label="Mappings">{i.mappings}</Row>
-            <Row label="Default retention">{i.default_retention_days ? `${i.default_retention_days} days` : "forever"}</Row>
+            <RetentionSetting days={i.default_retention_days} />
           </CardContent>
         </Card>
         <Card>

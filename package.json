@@ -9,9 +9,6 @@
     "bindings": {
       "ADMIN_PASSWORD": {
         "description": "Password for the dashboard (min 12 characters). Generate one with `openssl rand -base64 18`. You connect your Cloudflare account later, from the dashboard. Leave a throwaway value here if you plan to gate the dashboard with Cloudflare Access instead."
-      },
-      "DEFAULT_RETENTION_DAYS": {
-        "description": "How many days message records are kept before the nightly purge deletes them (0 = keep forever)."
       }
     }
   },

@@ -11,17 +11,18 @@ import MappingDetail from "@/pages/mapping-detail";
 import Messages from "@/pages/messages";
 import Addresses from "@/pages/addresses";
 import SettingsPage from "@/pages/settings";
+import SetupPage from "@/pages/setup";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
 }
 
-/** First run: with zero mappings, land on the onboarding wizard instead of an empty overview. */
+/** First run: with zero mappings, land on the setup checklist instead of an empty overview. */
 function FirstRunGate({ children }: { children: React.ReactNode }) {
   const { data, isLoading } = useMappings();
   const { pathname } = useLocation();
   if (isLoading) return <Splash />;
-  if (data && data.mappings.length === 0 && pathname === "/") return <Navigate to="/mappings/new?first=1" replace />;
+  if (data && data.mappings.length === 0 && pathname === "/") return <Navigate to="/setup" replace />;
   return <>{children}</>;
 }
 
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="/mappings/:id" element={<MappingDetail />} />
         <Route path="/messages" element={<Messages />} />
         <Route path="/addresses" element={<Addresses />} />
+        <Route path="/setup" element={<SetupPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

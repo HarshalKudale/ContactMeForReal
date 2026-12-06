@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { purgeCounters } from "./ratelimit";
+import { getDefaultRetention } from "./settings";
 
 let lastCheck = 0;
 
@@ -17,7 +18,7 @@ export async function maybeRunMaintenance(env: Env): Promise<void> {
 }
 
 export async function retentionPurge(env: Env): Promise<void> {
-  const def = Number(env.DEFAULT_RETENTION_DAYS ?? 90) || 0;
+  const def = await getDefaultRetention(env);
   const now = Date.now();
   // Per-mapping overrides first, then the instance default for the rest (retention 0 = keep forever).
   await env.DB.prepare(

@@ -120,7 +120,7 @@ export default function MappingWizard() {
           {step === 5 && <DeliveryTest sender={sender} receiver={d.receiver_email.trim().toLowerCase()} onConfirmed={setTestId} />}
         </CardContent>
         <CardFooter className="justify-between gap-2">
-          <Button variant="ghost" onClick={() => (step === 0 ? navigate(first ? "/" : "/mappings") : setStep(step - 1))} disabled={create.isPending}>
+          <Button variant="ghost" onClick={() => (step === 0 ? navigate(first ? "/setup" : "/mappings") : setStep(step - 1))} disabled={create.isPending}>
             <ArrowLeft /> {step === 0 ? "Cancel" : "Back"}
           </Button>
           {step < steps.length - 1 ? (

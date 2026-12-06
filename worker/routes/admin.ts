@@ -16,6 +16,7 @@ import {
 import { isEmail } from "../filters";
 import { sendVerificationCode } from "../mail";
 import { maybeRunMaintenance } from "../maintenance";
+import { getDefaultRetention, setDefaultRetention } from "../settings";
 import { deliverSubmission } from "../pipeline";
 import * as cfApi from "../cf-api";
 import { CfApiError } from "../cf-api";
@@ -80,11 +81,23 @@ admin.get("/instance", async (c) => {
   const info: InstanceInfo = {
     auth_mode: authMode(env) === "access" ? "access" : "password",
     base_url: new URL(c.req.url).origin,
-    default_retention_days: Number(env.DEFAULT_RETENTION_DAYS ?? 90) || 0,
+    default_retention_days: await getDefaultRetention(env),
     cloudflare: { token_configured: source !== null, token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
     mappings: count?.n ?? 0,
   };
   return c.json({ ok: true, instance: info, version: VERSION });
+});
+
+// ---- instance settings ---------------------------------------------------------------------
+
+admin.put("/settings", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { default_retention_days?: unknown } | null;
+  const days = body?.default_retention_days;
+  if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3650) {
+    return err(c, 400, "invalid_retention", "Retention must be a whole number of days between 0 (keep forever) and 3650", "default_retention_days");
+  }
+  await setDefaultRetention(c.env, days);
+  return c.json({ ok: true });
 });
 
 // ---- Cloudflare lookups --------------------------------------------------------------------

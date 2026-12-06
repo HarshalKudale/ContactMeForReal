@@ -21,7 +21,7 @@ const nav = [
 
 const titles: [RegExp, string][] = [
   [/^\/mappings\/new/, "New mapping"], [/^\/mappings\/.+/, "Mapping"], [/^\/mappings/, "Mappings"], [/^\/messages/, "Messages"],
-  [/^\/addresses/, "Verified emails"], [/^\/settings/, "Settings"], [/^\//, "Overview"],
+  [/^\/addresses/, "Verified emails"], [/^\/setup/, "Setup"], [/^\/settings/, "Settings"], [/^\//, "Overview"],
 ];
 
 function AppSidebar() {
