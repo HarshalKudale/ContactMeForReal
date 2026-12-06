@@ -109,9 +109,9 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
                 </Card>
               )}
               <Card className={mappingId ? "lg:col-span-1" : ""}>
-                <CardHeader><CardTitle className="text-base">Where messages come from</CardTitle><CardDescription>Top origins and countries</CardDescription></CardHeader>
+                <CardHeader><CardTitle className="text-base">Where messages come from</CardTitle><CardDescription>Top websites and countries</CardDescription></CardHeader>
                 <CardContent className="space-y-5">
-                  <Ranked title="Origins" rows={a.top_origins.map((o) => [o.origin.replace(/^https?:\/\//, ""), o.count])} />
+                  <Ranked title="Websites" rows={a.top_origins.map((o) => [o.origin.replace(/^https?:\/\//, ""), o.count])} />
                   <Ranked title="Countries" rows={a.top_countries.map((o) => [o.country, o.count])} />
                   {a.errors.length > 0 && <Ranked title="Errors & block reasons" icon={<Filter className="size-3" />} rows={a.errors.map((o) => [o.code, o.count])} />}
                 </CardContent>

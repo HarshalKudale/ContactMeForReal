@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
 import { useMappings, timeAgo } from "@/lib/api";
+import { formSource } from "@/lib/site";
 
 export default function Mappings() {
   const { data, isLoading } = useMappings();
@@ -29,7 +30,7 @@ export default function Mappings() {
             <Card key={m.id} className="transition-colors hover:border-primary/50">
               <CardHeader>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0"><CardTitle className="truncate">{m.name}</CardTitle><CardDescription className="truncate font-mono text-xs">/v1/send/{m.slug}</CardDescription></div>
+                  <div className="min-w-0"><CardTitle className="truncate">{m.name}</CardTitle><CardDescription className="truncate">{formSource(m)}</CardDescription></div>
                   <div className="flex shrink-0 gap-1.5">
                     <Badge variant="outline" className="gap-1">{m.mode === "server" ? <KeyRound className="size-3" /> : <Globe className="size-3" />}{m.mode}</Badge>
                     <Badge variant={m.status === "active" ? "secondary" : "outline"}>{m.status}</Badge>

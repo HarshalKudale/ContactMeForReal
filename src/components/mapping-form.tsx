@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CopyButton } from "@/components/copy-button";
 import { Globe, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
@@ -86,13 +87,23 @@ export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean 
   );
 }
 
-export function BasicsSection({ d, set, modeLocked }: SectionProps & { modeLocked?: boolean }) {
+export function BasicsSection({ d, set, modeLocked, formId }: SectionProps & { modeLocked?: boolean; formId?: string }) {
   return (
     <FieldGroup>
       <Field>
         <FieldLabel htmlFor="name">Name</FieldLabel>
         <Input id="name" placeholder="Website contact form" value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </Field>
+      {formId && (
+        <Field>
+          <FieldLabel htmlFor="form-id">Form ID</FieldLabel>
+          <InputGroup>
+            <InputGroupInput id="form-id" readOnly value={formId} className="font-mono text-xs" />
+            <InputGroupAddon align="inline-end"><CopyButton value={formId} label="Form ID" /></InputGroupAddon>
+          </InputGroup>
+          <FieldDescription>Identifies this form. It's part of the web address and can't be changed.</FieldDescription>
+        </Field>
+      )}
       <Field>
         <FieldLabel htmlFor="description">Description <span className="text-muted-foreground">(optional)</span></FieldLabel>
         <Input id="description" placeholder="Contact form on example.com" value={d.description} onChange={(e) => set({ description: e.target.value })} />

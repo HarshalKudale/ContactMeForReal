@@ -121,12 +121,14 @@ When both are set the Worker verifies the Access JWT's signature, issuer, audien
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars    # set ADMIN_PASSWORD
-npm run dev                       # Worker :8787 (local D1, simulated email) + Vite :5173
+cp .dev.vars.example .dev.vars    # set ADMIN_PASSWORD (12+ characters)
+npm run dev                       # Worker :8787 (local D1, simulated email) + dashboard :5173
 npm test && npm run check
 ```
 
-Locally, `send_email` is simulated: wrangler logs each message (including confirmation codes) and writes it to `.wrangler/tmp/email`.
+Open <http://localhost:5173> and sign in with the password from `.dev.vars`. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
+
+Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each message in the terminal, including the 6-digit confirmation code from the test step, and writes it to `.wrangler/tmp/email`. Pasting a real Cloudflare token on the Connect page works locally too: domains and inboxes come from your real account.
 
 ## Layout
 

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { api, useMappings, useSession } from "@/lib/api";
+import { formSource } from "@/lib/site";
 
 const nav = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
@@ -77,10 +78,13 @@ function AppSidebar() {
                 <SidebarMenuItem key={m.id}>
                   <NavLink to={`/mappings/${m.id}`}>
                     {({ isActive }) => (
-                      <SidebarMenuButton isActive={isActive} tooltip={m.name} asChild>
+                      <SidebarMenuButton isActive={isActive} size="lg" tooltip={`${m.name} · ${formSource(m)}`} asChild>
                         <span>
                           <span className={`size-2 shrink-0 rounded-full ${m.status === "active" ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
-                          <span className="truncate">{m.name}</span>
+                          <span className="grid min-w-0 flex-1 leading-tight">
+                            <span className="truncate">{m.name}</span>
+                            <span className="truncate text-xs text-muted-foreground">{formSource(m)}</span>
+                          </span>
                         </span>
                       </SidebarMenuButton>
                     )}

@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "dev": "npm run db:migrate:local && concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite\"",
+    "dev": "concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite\"",
     "dev:worker": "wrangler dev --port 8787",
     "dev:web": "vite",
     "build": "tsc -b && vite build",

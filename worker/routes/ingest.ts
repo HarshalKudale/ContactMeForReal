@@ -101,7 +101,7 @@ ingest.post("/send/:slug", async (c) => {
   const env = c.env;
   c.executionCtx.waitUntil(maybeRunMaintenance(env).catch((e) => console.error("maintenance failed", e)));
   const mapping = await getMappingBySlug(env, c.req.param("slug"));
-  if (!mapping) return reply(c, { status: 404, code: "not_found", message: "Unknown mapping" });
+  if (!mapping) return reply(c, { status: 404, code: "not_found", message: "Form not found." });
 
   const ip = c.req.header("CF-Connecting-IP") ?? "";
   const country = c.req.header("CF-IPCountry") ?? null;
@@ -139,7 +139,7 @@ ingest.post("/send/:slug", async (c) => {
   } else {
     origin = requestOrigin(c.req.raw);
     if (!origin || !originAllowed(origin, mapping.allowed_origins)) {
-      return reply(c, { status: 403, code: "origin_not_allowed", message: "This origin is not allowed to submit to this mapping" });
+      return reply(c, { status: 403, code: "origin_not_allowed", message: "This website isn't allowed to send messages through this form." });
     }
     cors = corsHeaders(new URL(origin).origin);
     authVia = "origin";
@@ -147,7 +147,7 @@ ingest.post("/send/:slug", async (c) => {
   }
   const withCors = (r: Reply): Response => reply(c, { ...r, headers: { ...cors, ...(r.headers ?? {}) } });
 
-  if (mapping.status === "paused") return withCors({ status: 403, code: "mapping_paused", message: "This mapping is paused" });
+  if (mapping.status === "paused") return withCors({ status: 403, code: "mapping_paused", message: "This form is paused." });
 
   // 3) Per-mapping rate limit.
   const rl = await hit(env, `rl:${mapping.id}:${identity}`, mapping.rate_limit_window);

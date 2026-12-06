@@ -30,3 +30,10 @@ export function senderDomainFromSite(input: string): string {
   if (host === "localhost" || isIp(host) || HOSTED.some((s) => host.endsWith(s))) return "";
   return host;
 }
+
+/** Short "where is this form used" label, shown next to the name so forms are easy to tell apart. */
+export function formSource(m: { mode: "server" | "browser"; allowed_origins: string[] }): string {
+  if (m.mode === "server") return "Your server";
+  const host = (m.allowed_origins[0] ?? "").replace(/^https?:\/\//, "").replace(/^www\./, "");
+  return host || "No website set";
+}

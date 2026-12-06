@@ -137,7 +137,7 @@ export default function MappingDetail() {
         </TabsContent>
 
         <TabsContent value="settings" className="space-y-6 pt-4">
-          <Card><CardHeader><CardTitle className="text-base">General</CardTitle></CardHeader><CardContent><BasicsSection d={d} set={set} modeLocked /></CardContent></Card>
+          <Card><CardHeader><CardTitle className="text-base">General</CardTitle></CardHeader><CardContent><BasicsSection d={d} set={set} modeLocked formId={m.slug} /></CardContent></Card>
           <Card>
             <CardHeader><CardTitle className="text-base">Sender & inbox</CardTitle><CardDescription>Changing these needs a new test.</CardDescription></CardHeader>
             <CardContent className="space-y-6">
