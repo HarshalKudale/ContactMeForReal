@@ -15,7 +15,7 @@ import { IntegrationGuide } from "@/components/integration-guide";
 import { CopyButton } from "@/components/copy-button";
 import { Timeline } from "@/components/timeline";
 import { ModeField, SenderSection, draftToBody, emptyDraft, senderEmail, slugify, type Draft } from "@/components/mapping-form";
-import { api, useInstance, useApiMutation } from "@/lib/api";
+import { api, ApiError, useInstance, useApiMutation } from "@/lib/api";
 import { originsFromSite, senderDomainFromSite } from "@/lib/site";
 import type { Mapping } from "@shared/types";
 
@@ -80,10 +80,21 @@ export default function MappingWizard() {
   const current = done ? steps.length - 1 : step;
 
   const save = async () => {
+    // The address slug is hidden here, so a second form with the same name gets contact-form-2, -3, …
+    const base = draftToBody(d);
+    const root = base.slug || "form";
     try {
-      const r = await create.mutateAsync({ ...draftToBody(d), test_id: testId });
-      setDone({ mapping: r.mapping, apiKey: r.api_key });
-      await qc.invalidateQueries({ queryKey: ["mappings"] });
+      for (let n = 1; ; n++) {
+        const slug = n === 1 ? root : `${root.slice(0, 44)}-${n}`;
+        try {
+          const r = await create.mutateAsync({ ...base, slug, test_id: testId });
+          setDone({ mapping: r.mapping, apiKey: r.api_key });
+          await qc.invalidateQueries({ queryKey: ["mappings"] });
+          return;
+        } catch (e) {
+          if ((e as ApiError).code !== "slug_taken" || n >= 25) throw e;
+        }
+      }
     } catch (e) { toast.error((e as Error).message); }
   };
 
