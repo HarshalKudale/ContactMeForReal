@@ -18,10 +18,12 @@ export interface Env {
 
   // Secrets
   ADMIN_PASSWORD?: string;
+  CF_API_TOKEN?: string;
 
   // Vars
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  CF_ACCOUNT_ID?: string;
   DEFAULT_RETENTION_DAYS?: string;
 }
 

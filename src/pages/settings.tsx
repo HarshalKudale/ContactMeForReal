@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Globe, Loader2, ShieldCheck } from "lucide-react";
+import { Link } from "react-router-dom";
+import { CheckCircle2, ExternalLink, Globe, Loader2, PlugZap, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,13 +36,42 @@ function RetentionSetting({ days }: { days: number }) {
   );
 }
 
+function CloudflareCard({ cf }: { cf: { token_configured: boolean; token_source: "env" | "dashboard" | null; account_name: string | null } }) {
+  const disconnect = useApiMutation(() => api("/cloudflare/token", { method: "DELETE" }), [["instance"], ["destinations"], ["domains"]]);
+  return (
+    <Card>
+      <CardHeader><CardTitle className="flex items-center gap-2 text-base"><PlugZap className="size-4" /> Cloudflare</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {cf.token_configured ? (
+          <>
+            <div className="flex items-center gap-2"><CheckCircle2 className="size-4 text-emerald-500" /> Connected{cf.account_name ? ` · ${cf.account_name}` : ""}</div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild size="sm" variant="outline"><Link to="/addresses">Inboxes</Link></Button>
+              {cf.token_source === "dashboard" && (
+                <Button size="sm" variant="outline" disabled={disconnect.isPending} onClick={async () => { try { await disconnect.mutateAsync(undefined as never); toast.success("Disconnected"); } catch (e) { toast.error((e as Error).message); } }}>
+                  {disconnect.isPending ? <Loader2 className="animate-spin" /> : <Unplug />} Disconnect
+                </Button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="text-muted-foreground">Not connected</div>
+            <Button asChild size="sm"><Link to="/connect">Connect Cloudflare</Link></Button>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Where this Worker lives, and how to put it on the user's own domain (a one-time Cloudflare step). */
 function AddressCard({ baseUrl }: { baseUrl: string }) {
   const host = new URL(baseUrl).hostname;
   const onWorkersDev = host.endsWith(".workers.dev");
   const workerName = host.split(".")[0];
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base"><Globe className="size-4" /> Your address</CardTitle>
         
@@ -83,6 +113,7 @@ export default function SettingsPage() {
             )}
           </CardContent>
         </Card>
+        <CloudflareCard cf={i.cloudflare} />
         <AddressCard baseUrl={i.base_url} />
       </div>
     </>

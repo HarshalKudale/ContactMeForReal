@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "../env";
-import type { Analytics, AnalyticsPoint, InstanceInfo, MessageRecord } from "../../shared/types";
+import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord } from "../../shared/types";
 import { VERSION } from "../env";
 import { authMode, checkPassword, clearSession, currentSession, issueSession, requireAdmin } from "../auth";
 import { hashVisitor, randomToken, safeEqual, sha256Hex, uuid } from "../crypto";
@@ -17,6 +17,8 @@ import { isEmail } from "../filters";
 import { sendVerificationCode } from "../mail";
 import { maybeRunMaintenance } from "../maintenance";
 import { getDefaultRetention, setDefaultRetention } from "../settings";
+import * as cfApi from "../cf-api";
+import { CfApiError } from "../cf-api";
 import { deliverSubmission } from "../pipeline";
 
 export const admin = new Hono<{ Bindings: Env }>();
@@ -67,10 +69,20 @@ admin.use("*", async (c, next) => {
 admin.get("/instance", async (c) => {
   const env = c.env;
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM mappings").first<{ n: number }>();
+  let account: { id: string; name: string | null } | null = null;
+  const source = await cfApi.tokenSource(env);
+  if (source || env.CF_ACCOUNT_ID) {
+    try {
+      account = await cfApi.resolveAccount(env);
+    } catch {
+      /* surfaced by /cloudflare/status */
+    }
+  }
   const info: InstanceInfo = {
     auth_mode: authMode(env) === "access" ? "access" : "password",
     base_url: new URL(c.req.url).origin,
     default_retention_days: await getDefaultRetention(env),
+    cloudflare: { token_configured: source !== null, token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
     mappings: count?.n ?? 0,
   };
   return c.json({ ok: true, instance: info, version: VERSION });
@@ -85,6 +97,97 @@ admin.put("/settings", async (c) => {
     return err(c, 400, "invalid_retention", "Retention must be a whole number of days between 0 (keep forever) and 3650", "default_retention_days");
   }
   await setDefaultRetention(c.env, days);
+  return c.json({ ok: true });
+});
+
+// ---- Cloudflare lookups --------------------------------------------------------------------
+
+function cfError(c: Parameters<typeof err>[0], e: unknown) {
+  if (e instanceof CfApiError) {
+    const hint =
+      e.status === 403 || e.status === 401
+        ? "The API token is missing a permission or is invalid. It needs Account › Email Routing Addresses › Edit, Zone › Zone › Read and Zone › Email Sending › Read."
+        : e.message;
+    return err(c, e.status === 401 || e.status === 403 ? 502 : 502, "cloudflare_api", `${e.message}${e.status === 401 || e.status === 403 ? ` — ${hint}` : ""}`);
+  }
+  return err(c, 500, "internal", e instanceof Error ? e.message : "Unexpected error");
+}
+
+admin.get("/cloudflare/destinations", async (c) => {
+  if (!(await cfApi.tokenConfigured(c.env))) return c.json({ ok: true, configured: false, addresses: [] });
+  try {
+    const list = await cfApi.listDestinations(c.env);
+    const used = (await c.env.DB.prepare("SELECT receiver_email, name FROM mappings").all<{ receiver_email: string; name: string }>()).results;
+    const addresses: DestinationAddress[] = list.map((a) => ({ ...a, used_by: used.filter((u) => u.receiver_email === a.email).map((u) => u.name) }));
+    return c.json({ ok: true, configured: true, addresses });
+  } catch (e) {
+    return cfError(c, e);
+  }
+});
+
+admin.post("/cloudflare/destinations", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!isEmail(email)) return err(c, 400, "invalid_email", "Enter a valid email address", "email");
+  try {
+    const a = await cfApi.addDestination(c.env, email);
+    return c.json({ ok: true, address: { ...a, used_by: [] } });
+  } catch (e) {
+    return cfError(c, e);
+  }
+});
+
+admin.delete("/cloudflare/destinations/:id", async (c) => {
+  try {
+    await cfApi.deleteDestination(c.env, c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (e) {
+    return cfError(c, e);
+  }
+});
+
+admin.get("/cloudflare/domains", async (c) => {
+  if (!(await cfApi.tokenConfigured(c.env))) return c.json({ ok: true, configured: false, domains: [], zones: [] });
+  try {
+    const [domains, zones] = await Promise.all([cfApi.listSendingDomains(c.env), cfApi.listZoneNames(c.env)]);
+    return c.json({ ok: true, configured: true, domains, zones });
+  } catch (e) {
+    return cfError(c, e);
+  }
+});
+
+// Connect / disconnect the Cloudflare account from the dashboard (instead of a deploy-time secret).
+admin.put("/cloudflare/token", async (c) => {
+  if ((await cfApi.tokenSource(c.env)) === "env") {
+    return err(c, 409, "token_from_secret", "A CF_API_TOKEN secret is set on this Worker and takes precedence. Remove it first to manage the token here.");
+  }
+  const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (token.length < 20 || token.length > 200 || /\s/.test(token)) return err(c, 400, "invalid_token", "That doesn't look like a complete token. Copy it again.", "token");
+  try {
+    const found = await cfApi.inspectToken(c.env, token);
+    await cfApi.saveToken(c.env, token);
+    return c.json({ ok: true, ...found });
+  } catch (e) {
+    if (e instanceof cfApi.TokenCheckError) {
+      const code = e.problem === "zone" ? "token_missing_zone" : e.problem === "routing" ? "token_missing_routing" : "token_rejected";
+      return err(c, 400, code, e.message, e.problem);
+    }
+    if (e instanceof CfApiError && (e.status === 400 || e.status === 401 || e.status === 403)) {
+      return err(c, 400, "token_rejected", "Cloudflare didn't accept this token. Copy it again in full.", "token");
+    }
+    return cfError(c, e);
+  }
+});
+
+admin.delete("/cloudflare/token", async (c) => {
+  if ((await cfApi.tokenSource(c.env)) === "env") return err(c, 409, "token_from_secret", "The token comes from a Worker secret; remove it with `wrangler secret delete CF_API_TOKEN`.");
+  await cfApi.clearToken(c.env);
+  return c.json({ ok: true });
+});
+
+admin.post("/cloudflare/refresh", async (c) => {
+  cfApi.bustCaches();
   return c.json({ ok: true });
 });
 

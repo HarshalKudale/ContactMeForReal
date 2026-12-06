@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useMappings, useSession } from "@/lib/api";
+import { useInstance, useMappings, useSession } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import Login from "@/pages/login";
 import { Locked } from "@/pages/locked";
@@ -10,17 +10,24 @@ import MappingWizard from "@/pages/mapping-wizard";
 import MappingDetail from "@/pages/mapping-detail";
 import Messages from "@/pages/messages";
 import SettingsPage from "@/pages/settings";
+import Addresses from "@/pages/addresses";
+import ConnectPage, { SKIP_KEY } from "@/pages/connect";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
 }
 
-/** First run: with zero mappings, go straight to the (short) wizard instead of an empty overview. */
+/** First run: connect Cloudflare, then create the first form, instead of an empty overview. */
 function FirstRunGate({ children }: { children: React.ReactNode }) {
   const { data, isLoading } = useMappings();
+  const { data: instance, isLoading: loadingInstance } = useInstance();
   const { pathname } = useLocation();
-  if (isLoading) return <Splash />;
-  if (data && data.mappings.length === 0 && pathname === "/") return <Navigate to="/mappings/new?first=1" replace />;
+  if (isLoading || loadingInstance) return <Splash />;
+  if (data && data.mappings.length === 0 && pathname === "/") {
+    const connected = instance?.instance.cloudflare.token_configured;
+    if (!connected && !localStorage.getItem(SKIP_KEY)) return <Navigate to="/connect" replace />;
+    return <Navigate to="/mappings/new?first=1" replace />;
+  }
   return <>{children}</>;
 }
 
@@ -42,6 +49,8 @@ export default function App() {
         <Route path="/mappings/new" element={<MappingWizard />} />
         <Route path="/mappings/:id" element={<MappingDetail />} />
         <Route path="/messages" element={<Messages />} />
+        <Route path="/addresses" element={<Addresses />} />
+        <Route path="/connect" element={<ConnectPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, Inbox, Mail, Settings, ShieldCheck, LogOut, Workflow, Plus } from "lucide-react";
+import { LayoutDashboard, Inbox, Mail, MailCheck, Settings, ShieldCheck, LogOut, Workflow, Plus } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger,
@@ -15,11 +15,12 @@ const nav = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/mappings", label: "Forms", icon: Workflow },
   { to: "/messages", label: "Messages", icon: Inbox },
+  { to: "/addresses", label: "Inboxes", icon: MailCheck },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 const titles: [RegExp, string][] = [
-  [/^\/mappings\/new/, "New form"], [/^\/mappings\/.+/, "Form"], [/^\/mappings/, "Forms"], [/^\/messages/, "Messages"],
+  [/^\/mappings\/new/, "New form"], [/^\/mappings\/.+/, "Form"], [/^\/mappings/, "Forms"], [/^\/messages/, "Messages"], [/^\/addresses/, "Inboxes"], [/^\/connect/, "Connect Cloudflare"],
    [/^\/settings/, "Settings"], [/^\//, "Overview"],
 ];
 

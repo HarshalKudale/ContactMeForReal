@@ -1,4 +1,5 @@
-import { Globe, KeyRound, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { Globe, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -6,7 +7,9 @@ import { Switch } from "@/components/ui/switch";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/tag-input";
+import { useDomains } from "@/lib/api";
 import { DEFAULT_FILTERS, type Filters, type Mapping, type MappingMode } from "@shared/types";
 import { cn } from "@/lib/utils";
 
@@ -108,23 +111,46 @@ export function BasicsSection({ d, set, slugLocked, modeLocked }: SectionProps &
   );
 }
 
+const OTHER = "__other__";
+
 export function SenderSection({ d, set }: SectionProps) {
+  const { data, isLoading } = useDomains();
+  const ready = data?.domains.filter((x) => x.enabled).map((x) => x.name) ?? [];
+  const others = (data?.zones ?? []).filter((z) => !ready.includes(z));
+  const options = [...ready, ...others];
+  const listed = !!data?.configured && options.length > 0;
+  const known = options.includes(d.sender_domain);
+  const [typing, setTyping] = useState(false);
+  const showInput = !listed || typing || (!!d.sender_domain && !known);
+
   return (
     <FieldGroup>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field>
-          <FieldLabel htmlFor="sender-domain">Send from (your domain)</FieldLabel>
-          <Input id="sender-domain" placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase().replace(/^@/, "") })} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="sender-local">Sender address</FieldLabel>
-          <InputGroup>
-            <InputGroupInput id="sender-local" value={d.sender_local} onChange={(e) => set({ sender_local: e.target.value.replace(/[^A-Za-z0-9._+-]/g, "") })} />
-            <InputGroupAddon align="inline-end"><InputGroupText>@{d.sender_domain || "your-domain"}</InputGroupText></InputGroupAddon>
-          </InputGroup>
-        </Field>
-      </div>
-      <FieldDescription>Emails come from <b>{senderEmail(d)}</b>. Replies go to the visitor.</FieldDescription>
+      <Field>
+        <FieldLabel htmlFor="sender-domain">Send from</FieldLabel>
+        {isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading your domains…</div> : (
+          <>
+            {listed && (
+              <Select value={showInput ? OTHER : d.sender_domain} onValueChange={(v) => { if (v === OTHER) { setTyping(true); set({ sender_domain: "" }); } else { setTyping(false); set({ sender_domain: v }); } }}>
+                <SelectTrigger id="sender-domain"><SelectValue placeholder="Choose a domain" /></SelectTrigger>
+                <SelectContent>
+                  {ready.length > 0 && <SelectGroup><SelectLabel>Ready to send</SelectLabel>{ready.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectGroup>}
+                  {others.length > 0 && <SelectGroup><SelectLabel>Your domains</SelectLabel>{others.map((z) => <SelectItem key={z} value={z}>{z}</SelectItem>)}</SelectGroup>}
+                  <SelectItem value={OTHER}>Another domain…</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+            {showInput && <Input id={listed ? undefined : "sender-domain"} placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase().replace(/^@/, "") })} className={listed ? "mt-2" : undefined} />}
+          </>
+        )}
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="sender-local">Sender address</FieldLabel>
+        <InputGroup>
+          <InputGroupInput id="sender-local" value={d.sender_local} onChange={(e) => set({ sender_local: e.target.value.replace(/[^A-Za-z0-9._+-]/g, "") })} />
+          <InputGroupAddon align="inline-end"><InputGroupText>@{d.sender_domain || "your-domain"}</InputGroupText></InputGroupAddon>
+        </InputGroup>
+        <FieldDescription>Emails come from <b>{senderEmail(d)}</b>. Replies go to the visitor.</FieldDescription>
+      </Field>
     </FieldGroup>
   );
 }

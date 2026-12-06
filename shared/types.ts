@@ -119,6 +119,7 @@ export interface InstanceInfo {
   auth_mode: "password" | "access";
   base_url: string;
   default_retention_days: number;
+  cloudflare: { token_configured: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
   mappings: number;
 }
 
@@ -140,6 +141,22 @@ export interface Analytics {
   top_origins: { origin: string; count: number }[];
   top_countries: { country: string; count: number }[];
   errors: { code: string; count: number }[];
+}
+
+export interface DestinationAddress {
+  id: string;
+  email: string;
+  verified: boolean;
+  created: string | null;
+  verified_at: string | null;
+  /** Names of forms currently delivering to this address. */
+  used_by: string[];
+}
+
+export interface SendingDomain {
+  name: string;
+  zone: string;
+  enabled: boolean;
 }
 
 export const RESERVED_FIELDS = ["cf-turnstile-response", "_redirect"] as const;

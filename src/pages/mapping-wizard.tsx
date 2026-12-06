@@ -7,8 +7,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InboxSetupRow, SenderSetupRow } from "@/components/cloudflare-prereqs";
+import { EmailPicker } from "@/components/email-picker";
 import { DeliveryTest } from "@/components/delivery-test";
 import { IntegrationGuide } from "@/components/integration-guide";
 import { CopyButton } from "@/components/copy-button";
@@ -92,7 +93,7 @@ export default function MappingWizard() {
         <h1 className="text-2xl font-semibold tracking-tight">{done ? "You're live" : first ? "Let's get you set up" : "New form"}</h1>
         {first && !done && <p className="text-sm text-muted-foreground">Five quick steps.</p>}
       </div>
-      <div className="grid gap-6 md:grid-cols-[200px_1fr] md:gap-10">
+      <div className="grid items-start gap-6 md:grid-cols-[200px_1fr] md:gap-10">
         <div className="md:pt-2"><Timeline steps={steps} current={current} /></div>
 
         {done ? (
@@ -138,12 +139,11 @@ export default function MappingWizard() {
                 <>
                   <FieldGroup>
                     <Field>
-                      <FieldLabel htmlFor="receiver">Send messages to</FieldLabel>
-                      <Input id="receiver" type="email" autoFocus placeholder="you@gmail.com" value={d.receiver_email} onChange={(e) => set({ receiver_email: e.target.value.trim() })} />
-                      <FieldDescription>Must be verified in Cloudflare.</FieldDescription>
+                      <FieldLabel>Send messages to</FieldLabel>
+                      <EmailPicker id="receiver" value={d.receiver_email} onChange={(v) => set({ receiver_email: v })} />
                     </Field>
                   </FieldGroup>
-                  <InboxSetupRow />
+                  {!instance?.instance.cloudflare.token_configured && <InboxSetupRow />}
                 </>
               )}
               {step === 3 && <DeliveryTest sender={sender} receiver={d.receiver_email.trim().toLowerCase()} onConfirmed={setTestId} />}

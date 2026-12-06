@@ -39,14 +39,18 @@ service, no third party and no SaaS in the middle.
 
    That is the only input. Everything else is set up from the dashboard (retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
-2. Open your Worker URL and sign in. A five-step timeline takes you from nothing to a working form:
+2. Open your Worker URL and sign in. Two short guided setups run in order:
+
+   **Connect Cloudflare** (about a minute) — the page walks you through Cloudflare's token form: open *API Tokens → Create Token → Create Custom Token*, name it `ContactMeForReal`, add two policies (**Account · Email Routing Addresses · Edit** for your account, **Zone · Zone · Read** for all zones), leave expiry empty, and paste the token back. If a permission is missing it tells you which one. This is what lets the dashboard list your domains and inboxes and add new inboxes for you. (A `CF_API_TOKEN` Worker secret also works and takes precedence.)
+
+   **Your first form** — a five-step timeline:
    1. **Your form** — name it and enter your website.
-   2. **Sender** — the domain emails come from (prefilled from your website).
-   3. **Inbox** — where messages arrive.
+   2. **Sender** — pick a domain from your account and choose the sender address.
+   3. **Inbox** — pick a verified inbox, or add one (Cloudflare emails it a link).
    4. **Test** — we email a 6-digit code to the inbox; type it in.
    5. **Live** — copy the snippet into your site.
 
-   Two one-time things happen in Cloudflare, each a button in the timeline: set the domain up under *Email Service → Email Sending*, and verify the inbox under *Email Routing → Destination addresses*. If something is missing, the test step says which.
+   One thing stays in Cloudflare: set the sending domain up under *Email Service → Email Sending → Onboard Domain*. The sender step links to it, and the test tells you if it's missing.
 
 **Your own domain.** After deploying, *Settings → Your address → Use your own domain* opens the Worker's domain settings in Cloudflare. Forms and snippets switch to the new address automatically. You can also try putting it in the deploy command field when deploying: `npm run deploy -- --domain forms.example.com` (needs a domain in your Cloudflare account; not verified against the deploy form).
 

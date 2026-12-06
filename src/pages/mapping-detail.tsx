@@ -7,7 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -15,7 +15,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { AnalyticsPanel } from "@/components/analytics-panel";
 import { CopyButton } from "@/components/copy-button";
 import { DeliveryTest } from "@/components/delivery-test";
-import { Input } from "@/components/ui/input";
+import { EmailPicker } from "@/components/email-picker";
 import { InboxSetupRow, SenderSetupRow } from "@/components/cloudflare-prereqs";
 import { IntegrationGuide } from "@/components/integration-guide";
 import { MessagesBrowser } from "@/pages/messages";
@@ -142,7 +142,7 @@ export default function MappingDetail() {
             <CardHeader><CardTitle className="text-base">Sender & inbox</CardTitle><CardDescription>Changing these needs a new test.</CardDescription></CardHeader>
             <CardContent className="space-y-6">
               <SenderSection d={d} set={set} />
-              <Field><FieldLabel htmlFor="receiver">Receiving email</FieldLabel><Input id="receiver" type="email" placeholder="you@gmail.com" value={d.receiver_email} onChange={(e) => set({ receiver_email: e.target.value.trim() })} /><FieldDescription>Must be verified in Cloudflare.</FieldDescription></Field>
+              <Field><FieldLabel htmlFor="receiver">Receiving email</FieldLabel><EmailPicker id="receiver" value={d.receiver_email} onChange={(v) => set({ receiver_email: v })} /></Field>
               {deliveryChanged && <><SenderSetupRow /><InboxSetupRow /></>}
               {deliveryChanged && <DeliveryTest sender={sender} receiver={receiver} onConfirmed={setTestId} />}
             </CardContent>
