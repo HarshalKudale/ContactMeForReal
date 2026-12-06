@@ -9,6 +9,7 @@ import { applyFilters } from "../filters";
 import { hit } from "../ratelimit";
 import { deliverSubmission, recordMessage, type SubmissionMeta } from "../pipeline";
 import { ERROR_HINTS } from "../mail";
+import { maybeRunMaintenance } from "../maintenance";
 
 export const ingest = new Hono<{ Bindings: Env }>();
 
@@ -98,6 +99,7 @@ ingest.options("/send/:slug", async (c) => {
 ingest.post("/send/:slug", async (c) => {
   const startedAt = Date.now();
   const env = c.env;
+  c.executionCtx.waitUntil(maybeRunMaintenance(env).catch((e) => console.error("maintenance failed", e)));
   const mapping = await getMappingBySlug(env, c.req.param("slug"));
   if (!mapping) return reply(c, { status: 404, code: "not_found", message: "Unknown mapping" });
 

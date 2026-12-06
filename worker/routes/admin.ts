@@ -15,6 +15,7 @@ import {
 } from "../mappings";
 import { isEmail } from "../filters";
 import { sendVerificationCode } from "../mail";
+import { maybeRunMaintenance } from "../maintenance";
 import { deliverSubmission } from "../pipeline";
 import * as cfApi from "../cf-api";
 import { CfApiError } from "../cf-api";
@@ -29,7 +30,11 @@ function err(c: { json: (b: unknown, s: number) => Response }, status: number, c
 
 // ---- session -------------------------------------------------------------------------------
 
-admin.get("/session", async (c) => c.json(await currentSession(c)));
+admin.get("/session", async (c) => {
+  const session = await currentSession(c);
+  if (session.authenticated) c.executionCtx.waitUntil(maybeRunMaintenance(c.env).catch(() => {}));
+  return c.json(session);
+});
 
 admin.post("/login", async (c) => {
   if (authMode(c.env) !== "password") return err(c, 400, "not_password_mode", "Password login is not enabled for this instance");

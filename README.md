@@ -39,7 +39,7 @@ service, no third party and no SaaS in the middle.
    | `CF_API_TOKEN` | Lets the dashboard list your verified addresses and sending domains. Create at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read**. Optional — without it you type addresses by hand. |
 
    It also exposes `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` (see [Zero Trust](#gate-the-dashboard-with-zero-trust)) and `DEFAULT_RETENTION_DAYS`.
-   D1 is provisioned and migrated automatically; the nightly retention cron is registered for you.
+   D1 is provisioned and migrated automatically. Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
 2. **Onboard a sending domain** (once): *Compute → Email Service → Email Sending → Onboard Domain*.
 3. **Verify a receiving address** (once): *Email Service → Email Routing → Destination addresses* — or add it from the dashboard's **Verified emails** page.
 4. Open your Worker URL, sign in, and the wizard walks you through your first mapping.
@@ -91,7 +91,7 @@ Public form endpoints can't be made "secret" — anything in a browser can be co
 | **Origin allow-list + CORS** (exact or `https://*.example.com`, never `*`) | Other *websites* and browsers embedding your endpoint. **Not** `curl`, which can fake `Origin`. | browser |
 | **Honeypot field** | Naive form-filling bots (they get a fake success; it's stored, never emailed) | browser |
 | **Cloudflare Turnstile** (per-mapping secret) | Scripts that copied the endpoint from dev tools — the only control that does | browser |
-| **Rate limits** — per visitor/key + daily cap, plus a per-IP Workers Rate Limiting binding | Floods | both |
+| **Rate limits** — per visitor/key + daily cap | Floods | both |
 | **Filters** — required/allowed fields, max length, max links, keywords, email-domain and IP blocklists | Spam content | both |
 | **Sanitisation** | Header injection (CR/LF stripped from subject/names), HTML injection (every value escaped), prototype pollution, oversized bodies (64 KiB / 50 fields), bidi/control characters | both |
 | **From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
