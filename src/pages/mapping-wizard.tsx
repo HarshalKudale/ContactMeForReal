@@ -44,6 +44,9 @@ function validate(step: number, d: Draft, site: string): string | null {
   }
 }
 
+/** Onboarding pages use larger fields than the dashboard forms they share components with. */
+const BIG_FIELDS = "[&_input]:h-12 [&_input]:text-base [&_[data-slot=input-group]]:h-12 [&_[data-slot=select-trigger]]:h-12 [&_[data-slot=select-trigger]]:text-base";
+
 const initialDraft = (): Draft => ({ ...emptyDraft(), name: "Contact form" });
 
 export default function MappingWizard() {
@@ -159,13 +162,13 @@ export default function MappingWizard() {
             </FieldGroup>
           )}
           {step === 1 && (
-            <div className="space-y-4">
+            <div className={BIG_FIELDS + " space-y-4"}>
               <SenderSection d={d} set={set} />
               <SenderSetupRow />
             </div>
           )}
           {step === 2 && (
-            <div className="space-y-4">
+            <div className={BIG_FIELDS + " space-y-4"}>
               <FieldGroup>
                 <Field>
                   <FieldLabel>Send messages to</FieldLabel>

@@ -21,6 +21,8 @@ interface ShellProps {
   footer?: ReactNode;
   /** Wider content column, for pages with code. */
   wide?: boolean;
+  /** Changes when the page changes (replays the slide-in). Defaults to `current`. Keep it constant while one page updates in place. */
+  pageKey?: string | number;
   children: ReactNode;
 }
 
@@ -28,7 +30,7 @@ interface ShellProps {
  * Full-screen, one-step-per-page layout used by both onboardings. Pages slide in from the direction you're
  * travelling; all motion switches off under prefers-reduced-motion (see index.css).
  */
-export function OnboardingShell({ title, tagline, steps, current, exit, note, footer, wide, children }: ShellProps) {
+export function OnboardingShell({ title, tagline, steps, current, exit, note, footer, wide, pageKey, children }: ShellProps) {
   const previous = useRef(current);
   const direction = current >= previous.current ? "forward" : "back";
   useEffect(() => { previous.current = current; }, [current]);
@@ -80,7 +82,7 @@ export function OnboardingShell({ title, tagline, steps, current, exit, note, fo
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className={cn("mx-auto w-full px-6 py-10 md:py-16", wide ? "max-w-3xl" : "max-w-2xl")}>
             <div
-              key={current}
+              key={pageKey ?? current}
               className={cn(
                 "animate-in fade-in-0 duration-300 ease-out",
                 direction === "forward" ? "slide-in-from-right-6" : "slide-in-from-left-6",

@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Globe
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OnboardingShell, PageHeading } from "@/components/onboarding-shell";
-import { api, ApiError, useInstance, useMappings } from "@/lib/api";
+import { api, ApiError, useDestinations, useDomains, useInstance, useMappings } from "@/lib/api";
 import { TOKEN_PERMISSIONS, tokenLink } from "@/lib/cloudflare-link";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +79,29 @@ function Chips({ items, max = 4 }: { items: string[]; max?: number }) {
       {items.slice(0, max).map((x) => <span key={x} className="rounded-md border bg-muted px-2 py-0.5 text-xs font-medium">{x}</span>)}
       {items.length > max && <span className="px-1 py-0.5 text-xs text-muted-foreground">+{items.length - max} more</span>}
     </div>
+  );
+}
+
+/** What the connected token can see. Mounted only on the "connected" screen so the connect flow itself makes no extra requests. */
+function ConnectedSummary() {
+  const domains = useDomains();
+  const inboxes = useDestinations();
+  const verified = (inboxes.data?.addresses ?? []).filter((a) => a.verified).map((a) => a.email);
+  return (
+    <ul className="space-y-3">
+      <li className="flex gap-4 rounded-xl border p-4">
+        <Globe className="mt-0.5 size-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1"><div className="font-medium">Domains</div>
+          {domains.isLoading ? <div className="text-sm text-muted-foreground">Loading…</div> : <><div className="text-sm text-muted-foreground">{domains.data?.zones.length ?? 0} found</div><Chips items={domains.data?.zones ?? []} max={6} /></>}
+        </div>
+      </li>
+      <li className="flex gap-4 rounded-xl border p-4">
+        <MailCheck className="mt-0.5 size-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1"><div className="font-medium">Verified inboxes</div>
+          {inboxes.isLoading ? <div className="text-sm text-muted-foreground">Loading…</div> : <><div className="text-sm text-muted-foreground">{verified.length ? `${verified.length} verified` : "None yet. You'll add one when you create a form."}</div><Chips items={verified} max={6} /></>}
+        </div>
+      </li>
+    </ul>
   );
 }
 
@@ -198,6 +221,7 @@ export default function ConnectPage() {
       <OnboardingShell {...shellProps} current={steps.length}
         footer={<><Button variant="ghost" size="lg" onClick={exit}>Close</Button><div className="flex gap-2"><Button variant="outline" size="lg" onClick={() => { setPhase("flow"); setPage(0); }}>Use a different token</Button><Button size="lg" onClick={goNext}>{firstRun ? "Set up your first form" : "Done"} <ArrowRight /></Button></div></>}>
         <PageHeading icon={<ShieldCheck className="size-6" />} title="Cloudflare is connected" subtitle={cf.account_name ? `Connected to ${cf.account_name}.` : "Your domains and inboxes are available."} />
+        <ConnectedSummary />
       </OnboardingShell>
     );
   }
@@ -214,11 +238,15 @@ export default function ConnectPage() {
   else footer = <><span /><Button size="lg" disabled><Loader2 className="animate-spin" /> Connecting</Button></>;
 
   const heading = finished ? { title: "You're connected", subtitle: accountName ? `Everything checks out for ${accountName}.` : "Everything checks out." }
-    : failure ? { title: "One thing needs fixing", subtitle: "Nothing is broken. Fix this and try again." }
+    : failure ? (failure.row === "check"
+      ? { title: "We couldn't verify the token", subtitle: "Nothing was saved. Fix this and try again." }
+      : failure.row === "save"
+        ? { title: "We couldn't save the token", subtitle: "It checked out, but wasn't stored. Try again." }
+        : { title: "Your token is saved", subtitle: `We couldn't load your ${failure.row === "domains" ? "domains" : "inboxes"} just now. Try again.` })
       : { title: "Connecting to Cloudflare", subtitle: "This takes a few seconds." };
 
   return (
-    <OnboardingShell {...shellProps} current={finished ? steps.length : page} footer={footer}>
+    <OnboardingShell {...shellProps} current={finished ? steps.length : page} pageKey={page} footer={footer}>
       {page === 0 && (
         <>
           <PageHeading icon={<PlugZap className="size-6" />} title="Create a Cloudflare token" subtitle="One click. We've filled in the permissions for you." />
