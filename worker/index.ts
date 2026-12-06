@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "./env";
 import { admin } from "./routes/admin";
 import { ingest } from "./routes/ingest";
+import { readApi } from "./routes/read";
 import { retentionPurge } from "./maintenance";
 import { ensureSchema } from "./schema";
 
@@ -16,6 +17,7 @@ app.use("*", async (c, next) => {
 
 app.route("/api/admin", admin);
 app.route("/v1", ingest);
+app.route("/v1/inbox", readApi);
 
 app.get("/v1/health", (c) => c.json({ ok: true }));
 app.notFound((c) => c.json({ ok: false, error: { code: "not_found", message: "Not found" } }, 404));

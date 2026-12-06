@@ -20,6 +20,8 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 1, run: (db) => runStatements(db, splitStatements(init)) },
   { version: 2, run: migrateToInboxes },
   { version: 3, run: addForwardProvider },
+  { version: 4, run: addKindAndKeyScope },
+  { version: 5, run: addSigning },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -115,6 +117,30 @@ export async function migrateToInboxes(db: D1Database): Promise<void> {
 export async function addForwardProvider(db: D1Database): Promise<void> {
   if ((await columnsOf(db, "mappings")).has("forward_provider")) return;
   await db.prepare("ALTER TABLE mappings ADD COLUMN forward_provider TEXT NOT NULL DEFAULT 'cloudflare'").run();
+}
+
+/**
+ * Version 4: what an inbox is for (`kind`), and what an API key may do (`scope`).
+ * Existing website forms become `form`; everything else (backends, scripts) becomes `generic`, because before this an
+ * inbox in server mode was mostly a backend posting contact forms. No filter or setting is touched: kind is only a label
+ * for how the dashboard shows the inbox. Every existing key keeps working as a `send` key.
+ */
+export async function addSigning(db: D1Database): Promise<void> {
+  const cols = await columnsOf(db, "mappings");
+  if (!cols.has("signing_scheme")) await db.prepare("ALTER TABLE mappings ADD COLUMN signing_scheme TEXT NOT NULL DEFAULT ''").run();
+  if (!cols.has("signing_secret")) await db.prepare("ALTER TABLE mappings ADD COLUMN signing_secret TEXT NOT NULL DEFAULT ''").run();
+}
+
+export async function addKindAndKeyScope(db: D1Database): Promise<void> {
+  if (!(await columnsOf(db, "mappings")).has("kind")) {
+    await db.batch([
+      db.prepare("ALTER TABLE mappings ADD COLUMN kind TEXT NOT NULL DEFAULT 'generic'"),
+      db.prepare("UPDATE mappings SET kind = 'form' WHERE mode = 'browser'"),
+    ]);
+  }
+  if (!(await columnsOf(db, "api_keys")).has("scope")) {
+    await db.prepare("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'send'").run();
+  }
 }
 
 async function currentVersion(db: D1Database): Promise<number> {

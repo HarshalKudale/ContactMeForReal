@@ -36,7 +36,47 @@ curl -X POST https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID \
 
 - No fields are required for a server inbox. A `title` (or `subject`) becomes the subject, `message` / `body` / `text` / `report` / `summary` the text, and everything else is listed under it. Nested objects are kept as indented JSON.
 - Limits: 64 KiB per request, 50 top-level fields.
-- The key goes in an `Authorization: Bearer` header, so a sender that can't set headers (some webhook providers) can't post to a server inbox yet. Bodies are shown as plain text, not rendered Markdown.
+- Bodies are shown as plain text, not rendered Markdown.
+
+### Senders that can't set an `Authorization` header
+
+Three ways in, for a server inbox (all under **Connect**):
+
+| Way | Use it for | Notes |
+| --- | --- | --- |
+| **Send key** in `Authorization: Bearer …` | Your own code, CI, agents | The default. |
+| **Signed webhooks** | GitHub, and anything following [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks) (Svix, Resend and others) | You choose the scheme on the inbox; the sender can't pick a weaker one. The secret is stored encrypted and shown once. A request carrying a signature is checked and **never** falls back to another credential if it fails. Signed bodies up to 512 KB are accepted. |
+| **URL key** (`…/v1/send/ID?key=cmfr_…`) | Services that can only call a URL | A separate kind of key: it can post but not read, doesn't work in a header, and can be revoked on its own. Web addresses end up in logs and provider dashboards, so use it only when nothing else works. |
+
+- **Failed signatures are kept.** The sender gets a `401`, and the attempt is stored in **Spam** as "Signature failed" with the reason (mismatch, malformed header, stale timestamp), so you can see why a webhook isn't arriving. What's kept is unverified and never emailed; at most 30 per inbox per hour are stored. Requests with no credentials at all, or a wrong API key, are refused without being stored.
+- **Agents:** a server inbox's **Agent prompt** tab is a ready-made brief for an AI agent, with the URL, key, fields, example and error handling filled in. Paste it into the agent's instructions and it sets up its own notifications.
+- **GitHub:** Settings → Webhooks → Payload URL = the inbox address, content type **application/json**, Secret = the one MailLess generated. GitHub's signature has no timestamp, so a captured request could be replayed.
+- **Standard Webhooks:** the sender sends `webhook-id`, `webhook-timestamp` and `webhook-signature` (`v1,<base64>`); requests older than 5 minutes are refused. Paste the `whsec_…` secret your provider gave you, or let MailLess generate one.
+- Stripe's own signature format isn't supported yet.
+
+## Kinds of inbox
+
+When you create an inbox you say what it is for. The kind starts you off with sensible settings and decides how messages look; you can change the kind later without touching any of your filters.
+
+| Kind | Starts with | The list shows |
+| --- | --- | --- |
+| **Website form** | Posts from the browser, `email` + `message` required, honeypot, Reply-To from `email` | The visitor (name, email) and a Reply button |
+| **Webhook or agent** | Secret keys, nothing required, no honeypot | The source (`source`, `service`, `app`…, else the inbox name) and a coloured badge from `status` / `level` / `severity` (error, warn, ok…) |
+| **General** | Your choice of browser or key posting, nothing required | Plain messages |
+
+## Reading and exporting
+
+- **Select messages** in the list (hover the avatar for a checkbox) to mark them read or unread, or delete them in bulk.
+- **Export** to CSV or JSON from an inbox's **Settings** tab, or everything from **Account settings → General**. The CSV has one column per field ever posted, opens in a spreadsheet, and cells that start with `=`, `+`, `-` or `@` get a leading `'` so a stranger's text can't run as a formula. The file contains no keys, tokens, secrets or posting addresses. It is built in your browser, so a large export costs the Worker almost nothing.
+- **Read over REST.** Create a **read key** on an inbox (its **Connect** tab) and a script or agent can use the inbox as a queue:
+
+  ```bash
+  curl 'https://YOUR-WORKER.workers.dev/v1/inbox/INBOX_ID/messages?unread=1&limit=50' -H "Authorization: Bearer cmfr_…"
+  curl -X PATCH 'https://YOUR-WORKER.workers.dev/v1/inbox/INBOX_ID/messages/MESSAGE_ID' \
+    -H "Authorization: Bearer cmfr_…" -H "Content-Type: application/json" -d '{"read":true}'
+  ```
+
+  Keys have a scope: a **send** key posts, a **read** key reads, and neither does the other's job. Read keys are for servers (no CORS) and expose senders' contact details, so keep them private.
 
 ## What you get
 

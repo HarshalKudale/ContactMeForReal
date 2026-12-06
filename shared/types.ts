@@ -46,6 +46,12 @@ export const DEFAULT_FILTERS: Filters = {
   requireValidReplyTo: false,
 };
 
+/**
+ * What an inbox is for. It decides how the dashboard shows it (who a message is "from", what leads the list), never how it
+ * behaves: authentication (`mode`), filters and forwarding are separate settings.
+ */
+export type InboxKind = "form" | "webhook" | "generic";
+
 /** Who sends the email copies. More ways to forward (chat, push) can sit beside these later. */
 export type ForwardProvider = "cloudflare" | "resend";
 
@@ -58,6 +64,10 @@ export interface Inbox {
   description: string;
   status: InboxStatus;
   mode: InboxMode;
+  kind: InboxKind;
+  /** Signed webhooks. The secret itself is never sent to the dashboard. */
+  signing_scheme: SigningScheme;
+  signing_configured: boolean;
   /** Email forwarding is optional. When off, messages only land in this inbox. */
   forward_enabled: boolean;
   /** Which service sends the email copies. */
@@ -97,10 +107,17 @@ export interface InboxWithStats extends Inbox {
   };
 }
 
+/** `send` posts messages into an inbox; `read` lists them (and marks them read) over REST. */
+/** send: header key that posts. read: header key that reads. hook: a key that goes in the URL (`?key=`) for senders that can't set headers; it can only post. */
+export type KeyScope = "send" | "read" | "hook";
+/** How a server inbox verifies signed webhooks: none, GitHub-style, or Standard Webhooks. */
+export type SigningScheme = "" | "github" | "standard";
+
 export interface ApiKey {
   id: string;
   inbox_id: string;
   name: string;
+  scope: KeyScope;
   prefix: string;
   created_at: number;
   last_used_at: number | null;
@@ -111,6 +128,7 @@ export interface MessageRecord {
   id: string;
   inbox_id: string;
   inbox_name?: string;
+  inbox_kind?: InboxKind;
   inbox_slug?: string;
   status: MessageStatus;
   is_test: boolean;

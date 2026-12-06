@@ -7,6 +7,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { KINDS, kindPreset } from "@/lib/kinds";
+import { cn } from "@/lib/utils";
 import { IntegrationGuide } from "@/components/integration-guide";
 import { CopyButton } from "@/components/copy-button";
 import { OnboardingShell, PageHeading } from "@/components/onboarding-shell";
@@ -26,7 +29,8 @@ function validate(d: Draft, site: string): string | null {
   return null;
 }
 
-const initialDraft = (): Draft => ({ ...emptyDraft(), name: "Contact form" });
+const initialDraft = (): Draft => ({ ...emptyDraft(), ...kindPreset("form"), name: "Contact form" });
+const DEFAULT_NAMES = new Set(["Contact form", "Webhook", "Notifications"]);
 
 export default function InboxWizard() {
   const [params] = useSearchParams();
@@ -122,10 +126,26 @@ export default function InboxWizard() {
           <form id="inbox-form" className="contents" onSubmit={(e) => { e.preventDefault(); if (!err && !create.isPending) void save(); }}>
           <FieldGroup>
             <Field>
+              <FieldLabel>What is it for?</FieldLabel>
+              <RadioGroup value={d.kind} className="grid gap-3 sm:grid-cols-3"
+                onValueChange={(v) => {
+                  const kind = v as typeof d.kind;
+                  // Starting settings for this kind (only now, at creation). Keep a name the person typed themselves.
+                  setD((x) => ({ ...x, ...kindPreset(kind), name: DEFAULT_NAMES.has(x.name) || !x.name ? ({ form: "Contact form", webhook: "Webhook", generic: "Notifications" })[kind] : x.name }));
+                }}>
+                {KINDS.map((k) => (
+                  <label key={k.value} htmlFor={`kind-${k.value}`} className={cn("flex cursor-pointer flex-col gap-2 rounded-lg border p-3 transition-colors", d.kind === k.value ? "border-primary bg-primary/5" : "hover:bg-muted/50")}>
+                    <span className="flex items-center gap-2 text-sm font-medium"><RadioGroupItem value={k.value} id={`kind-${k.value}`} /><k.icon className="size-4" />{k.title}</span>
+                    <span className="text-xs text-muted-foreground">{k.text}</span>
+                  </label>
+                ))}
+              </RadioGroup>
+            </Field>
+            <Field>
               <FieldLabel htmlFor="name">Name</FieldLabel>
               <Input id="name" className="h-12 text-base" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Portfolio contact form" />
             </Field>
-            <ModeField d={d} set={set} />
+            {d.kind === "generic" && <ModeField d={d} set={set} />}
             {d.mode === "browser" && (
               <Field>
                 <FieldLabel htmlFor="site">Your website</FieldLabel>

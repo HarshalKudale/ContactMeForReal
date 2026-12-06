@@ -11,11 +11,14 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/tag-input";
 import { useDomains, useResendDomains } from "@/lib/api";
-import { DEFAULT_FILTERS, type Filters, type ForwardProvider, type Inbox, type InboxMode } from "@shared/types";
+import { DEFAULT_FILTERS, type Filters, type ForwardProvider, type Inbox, type InboxKind, type InboxMode } from "@shared/types";
+import { KINDS } from "@/lib/kinds";
 import { cn } from "@/lib/utils";
 
 export interface Draft {
   name: string; description: string; mode: InboxMode;
+  /** What the inbox is for. Only changes how it is shown. */
+  kind: InboxKind;
   /** Optional email forwarding. The addresses are kept while it's off. */
   forward_enabled: boolean; forward_provider: ForwardProvider; forward_to: string[];
   sender_local: string; sender_domain: string; sender_name: string;
@@ -26,7 +29,7 @@ export interface Draft {
 }
 
 export const emptyDraft = (): Draft => ({
-  name: "", description: "", mode: "browser",
+  name: "", description: "", mode: "browser", kind: "form",
   forward_enabled: false, forward_provider: "cloudflare", forward_to: [],
   sender_local: "contact", sender_domain: "", sender_name: "",
   subject_template: "[{{inbox}}] New message from {{name}}", reply_to_field: "email",
@@ -38,7 +41,7 @@ export const emptyDraft = (): Draft => ({
 export function inboxToDraft(m: Inbox): Draft {
   const [local, ...rest] = m.sender_email.split("@");
   return {
-    name: m.name, description: m.description, mode: m.mode,
+    name: m.name, description: m.description, mode: m.mode, kind: m.kind,
     forward_enabled: m.forward_enabled, forward_provider: m.forward_provider, forward_to: m.forward_to,
     sender_local: local || "contact", sender_domain: rest.join("@"), sender_name: m.sender_name,
     subject_template: m.subject_template, reply_to_field: m.reply_to_field,
@@ -53,7 +56,7 @@ export const senderEmail = (d: Draft) => (d.sender_domain.trim() ? `${d.sender_l
 
 export function draftToBody(d: Draft) {
   return {
-    name: d.name.trim(), description: d.description.trim(), mode: d.mode,
+    name: d.name.trim(), description: d.description.trim(), mode: d.mode, kind: d.kind,
     forward_enabled: d.forward_enabled, forward_provider: d.forward_provider, forward_to: d.forward_to,
     sender_email: senderEmail(d), sender_name: d.sender_name.trim(),
     subject_template: d.subject_template, reply_to_field: d.reply_to_field.trim(),
@@ -115,6 +118,14 @@ export function BasicsSection({ d, set, modeLocked, formId }: SectionProps & { m
       <Field>
         <FieldLabel htmlFor="description">Description <span className="text-muted-foreground">(optional)</span></FieldLabel>
         <Input id="description" placeholder="Contact form on my portfolio" value={d.description} onChange={(e) => set({ description: e.target.value })} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="kind">What is it for?</FieldLabel>
+        <Select value={d.kind} onValueChange={(v) => set({ kind: v as InboxKind })}>
+          <SelectTrigger id="kind"><SelectValue /></SelectTrigger>
+          <SelectContent>{KINDS.map((k) => <SelectItem key={k.value} value={k.value}>{k.title}</SelectItem>)}</SelectContent>
+        </Select>
+        <FieldDescription>Only changes how messages are shown here. Your filters and other settings stay as they are.</FieldDescription>
       </Field>
       <ModeField d={d} set={set} locked={modeLocked} />
     </FieldGroup>

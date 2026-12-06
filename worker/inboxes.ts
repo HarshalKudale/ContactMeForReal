@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import type { ApiKey, Filters, ForwardProvider, Inbox, InboxMode, InboxWithStats } from "../shared/types";
+import type { ApiKey, Filters, ForwardProvider, Inbox, InboxKind, InboxMode, InboxWithStats } from "../shared/types";
 import { DEFAULT_FILTERS } from "../shared/types";
 import { isEmail, normalizeFilters } from "./filters";
 import { normalizeOrigin } from "./origins";
@@ -17,6 +17,9 @@ export interface InboxRow {
   sender_name: string;
   subject_template: string;
   reply_to_field: string;
+  kind: string;
+  signing_scheme: string;
+  signing_secret: string;
   forward_enabled: number;
   forward_provider: string;
   forward_to: string;
@@ -32,7 +35,7 @@ export interface InboxRow {
   updated_at: number;
 }
 
-export type InternalInbox = Inbox & { _turnstile_secret: string };
+export type InternalInbox = Inbox & { _turnstile_secret: string; _signing_secret: string };
 
 function parseJson<T>(s: string, fallback: T): T {
   try {
@@ -50,6 +53,7 @@ export function rowToInbox(r: InboxRow): InternalInbox {
     description: r.description,
     status: r.status,
     mode: r.mode,
+    kind: r.kind === "form" || r.kind === "webhook" ? r.kind : "generic",
     forward_enabled: !!r.forward_enabled,
     forward_provider: r.forward_provider === "resend" ? "resend" : "cloudflare",
     forward_to: parseJson<string[]>(r.forward_to, []),
@@ -69,13 +73,16 @@ export function rowToInbox(r: InboxRow): InternalInbox {
     created_at: r.created_at,
     updated_at: r.updated_at,
     _turnstile_secret: r.turnstile_secret,
+    _signing_secret: r.signing_secret ?? "",
+    signing_scheme: r.mode === "server" && (r.signing_scheme === "github" || r.signing_scheme === "standard") && r.signing_secret ? r.signing_scheme : "",
+    signing_configured: r.mode === "server" && !!r.signing_scheme && !!r.signing_secret,
   };
 }
 
 /** Strips internal fields before returning to the dashboard. */
 export function publicInbox(m: InternalInbox): Inbox {
-  const { _turnstile_secret, ...rest } = m;
-  void _turnstile_secret;
+  const { _turnstile_secret, _signing_secret, ...rest } = m;
+  void _turnstile_secret; void _signing_secret;
   return rest;
 }
 
@@ -116,6 +123,7 @@ export function rowToKey(r: Record<string, unknown>): ApiKey {
     id: r.id as string,
     inbox_id: r.mapping_id as string,
     name: r.name as string,
+    scope: r.scope === "read" ? "read" : "send",
     prefix: r.prefix as string,
     created_at: r.created_at as number,
     last_used_at: (r.last_used_at as number | null) ?? null,
@@ -130,6 +138,7 @@ export interface InboxInput {
   name: string;
   description: string;
   mode: InboxMode;
+  kind: InboxKind;
   status: "active" | "paused";
   forward_enabled: boolean;
   forward_provider: ForwardProvider;
@@ -195,6 +204,10 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
   const description = str(pick("description", existing?.description ?? ""), "description", 300);
   const mode = pick("mode", existing?.mode);
   if (mode !== "server" && mode !== "browser") throw new ValidationError("mode must be 'server' or 'browser'", "mode");
+  // What it's for is only a label. A new inbox without one is a form if it takes posts from a website, otherwise general.
+  const kindIn = pick("kind", existing?.kind ?? (mode === "browser" ? "form" : "generic"));
+  if (kindIn !== "form" && kindIn !== "webhook" && kindIn !== "generic") throw new ValidationError("kind must be 'form', 'webhook' or 'generic'", "kind");
+  const kind: InboxKind = kindIn;
   const status = pick("status", existing?.status ?? "active");
   if (status !== "active" && status !== "paused") throw new ValidationError("status must be 'active' or 'paused'", "status");
 
@@ -255,6 +268,7 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
     name,
     description,
     mode,
+    kind,
     status,
     forward_enabled,
     forward_provider,

@@ -11,7 +11,7 @@ import { InboxDot } from "@/components/app-shell";
 import { MessageAvatar } from "@/components/message-avatar";
 import { api, MAIL_KEYS, useApiMutation, useMessage } from "@/lib/api";
 import { HINTS, SPAM_LABELS } from "@/lib/hints";
-import { bodyOf, displaySubject, fullTime, senderOf } from "@/lib/message";
+import { TONE_CLASS, bodyOf, displaySubject, fullTime, senderOf, severityOf } from "@/lib/message";
 import type { InboxWithStats, MessageRecord } from "@shared/types";
 
 /** A small icon-only button: an action (`onClick`), an in-app link (`to`) or a plain link such as `mailto:` (`href`). */
@@ -53,6 +53,8 @@ export function MessageReader({ id, inboxes, onClose }: { id: string; inboxes: I
   }
 
   const who = senderOf(m);
+  const sev = severityOf(m);
+  const isForm = m.inbox_kind === "form";
   const canForward = !!inbox?.forward_enabled && inbox.forward_to.length > 0 && !!inbox.sender_email && m.status === "received";
   const body = bodyOf(m);
   const rest = m.payload.filter(([, v]) => v !== body);
@@ -82,12 +84,13 @@ export function MessageReader({ id, inboxes, onClose }: { id: string; inboxes: I
           <header className="space-y-4">
             <h2 className="text-xl font-semibold leading-snug tracking-tight break-words md:text-2xl">
               {displaySubject(m) || <span className="text-muted-foreground">(no subject)</span>}
+              {sev && <Badge variant="outline" className={`ml-2 align-middle ${TONE_CLASS[sev.tone]}`}>{sev.label}</Badge>}
               {m.is_test && <Badge variant="outline" className="ml-2 gap-1 align-middle"><FlaskConical className="size-3" />test</Badge>}
             </h2>
             <div className="flex items-start gap-3">
               <MessageAvatar message={m} className="size-10 text-sm" />
               <div className="min-w-0 flex-1 text-sm">
-                <div className="flex flex-wrap items-baseline gap-x-2"><span className="font-semibold">{who.name || who.email || "Anonymous"}</span>{who.name && who.email && <span className="break-all text-muted-foreground">&lt;{who.email}&gt;</span>}</div>
+                <div className="flex flex-wrap items-baseline gap-x-2"><span className="font-semibold">{who.name || who.email || (isForm ? "Anonymous" : inbox?.name ?? "Webhook")}</span>{who.name && who.email && <span className="break-all text-muted-foreground">&lt;{who.email}&gt;</span>}</div>
                 <div className="text-xs text-muted-foreground">to {inbox?.name ?? "inbox"} · {fullTime(m.created_at)}</div>
               </div>
             </div>
@@ -95,7 +98,7 @@ export function MessageReader({ id, inboxes, onClose }: { id: string; inboxes: I
 
           {spam && (
             <Alert variant="destructive"><ShieldAlert /><AlertTitle>{SPAM_LABELS[m.error_code ?? ""] ?? "Blocked"}: kept in Spam</AlertTitle>
-              <AlertDescription>{hint(m.error_code) ?? m.error_message ?? "This message was rejected by the inbox's spam protection."} It was not forwarded.</AlertDescription></Alert>
+              <AlertDescription>{m.error_code === "invalid_signature" && m.error_message ? `${m.error_message} ` : ""}{hint(m.error_code) ?? m.error_message ?? "This message was rejected by the inbox's spam protection."}{m.error_code === "invalid_signature" ? "" : " It was not forwarded."}</AlertDescription></Alert>
           )}
           {m.forward_status === "failed" && (
             <Alert variant="destructive"><AlertTriangle /><AlertTitle className="font-mono text-xs">{m.forward_error_code ?? "forward_failed"}</AlertTitle>
@@ -139,7 +142,7 @@ export function MessageReader({ id, inboxes, onClose }: { id: string; inboxes: I
 
 function Details({ m }: { m: MessageRecord }) {
   const rows: [string, React.ReactNode][] = [
-    ["Received via", <span className="inline-flex items-center gap-1">{m.auth_via === "api_key" ? <KeyRound className="size-3.5" /> : <Globe className="size-3.5" />}{m.auth_via === "api_key" ? "API key" : m.auth_via === "dashboard" ? "Dashboard" : "Website form"}</span>],
+    ["Received via", <span className="inline-flex items-center gap-1">{m.auth_via === "api_key" || m.auth_via === "url_key" || m.auth_via === "signature" ? <KeyRound className="size-3.5" /> : <Globe className="size-3.5" />}{({ api_key: "API key", url_key: "URL key", signature: "Signed webhook", dashboard: "Dashboard" } as Record<string, string>)[m.auth_via ?? ""] ?? "Website form"}</span>],
     ...(m.origin ? [["Website", <span className="break-all">{m.origin}</span>] as [string, React.ReactNode]] : []),
     ...(m.country ? [["Country", m.country] as [string, React.ReactNode]] : []),
     ...(m.visitor_hash ? [["Visitor", <span className="font-mono text-xs">{m.visitor_hash}</span>] as [string, React.ReactNode]] : []),

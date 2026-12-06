@@ -4,13 +4,17 @@ import type { Env } from "../env";
 import { hashVisitor, randomToken, sha256Hex } from "../crypto";
 import { getInboxBySlug } from "../inboxes";
 import { originAllowed, requestOrigin } from "../origins";
-import { PayloadError, parsePayload, type Fields } from "../payload";
+import { PayloadError, parsePayload, readCapped, type Fields } from "../payload";
+import { unseal } from "../secret-box";
+import { SIGNED_MAX_BODY_BYTES, signatureHeaderPresent, verifySignature } from "../signing";
 import { applyFilters } from "../filters";
 import { hit } from "../ratelimit";
 import { canForward, forwardSubmission, recordMessage, storeSubmission, type SubmissionMeta } from "../pipeline";
 import { maybeRunMaintenance } from "../maintenance";
 
 export const ingest = new Hono<{ Bindings: Env }>();
+
+const MAX_RECORDED_SIGNATURE_FAILURES_PER_HOUR = 30;
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -28,6 +32,13 @@ main{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:32px 36
 h1{font-size:20px;margin:0 0 8px;color:${ok ? "#15803d" : "#b91c1c"}}p{margin:0;color:#555}
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}main{background:#1b1b1b;border-color:#333}p{color:#aaa}}</style>
 <main><h1>${esc(title)}</h1><p>${esc(message)}</p></main>`;
+}
+
+/** The same bytes that were verified, as a fresh request, so the parser sees exactly what was signed. */
+function signedRequest(req: Request, body: Uint8Array): Request {
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  return new Request(req.url, { method: "POST", headers, body });
 }
 
 function corsHeaders(origin: string | null): Record<string, string> {
@@ -80,10 +91,13 @@ async function verifyTurnstile(secret: string, token: string, ip: string): Promi
   }
 }
 
-function extractKey(c: Ctx): string | null {
+/** A key in a header is a send key. A key in the URL (`?key=`, for senders that can't set headers) must be a separate "hook" key. */
+function extractKey(c: Ctx): { key: string; via: "header" | "url" } | null {
   const auth = c.req.header("Authorization") ?? "";
-  const m = /^Bearer\s+(\S+)$/i.exec(auth);
-  return m?.[1] ?? c.req.header("X-API-Key") ?? null;
+  const header = /^Bearer\s+(\S+)$/i.exec(auth)?.[1] ?? c.req.header("X-API-Key");
+  if (header) return { key: header, via: "header" };
+  const url = c.req.query("key");
+  return url ? { key: url, via: "url" } : null;
 }
 
 ingest.options("/send/:slug", async (c) => {
@@ -120,19 +134,63 @@ ingest.post("/send/:slug", async (c) => {
   let identity: string; // what the per-inbox rate limit is keyed on
   let origin: string | null = null;
   let cors: Record<string, string> = {};
+  /** Set when the request was verified by signature: the exact bytes that were signed, parsed afterwards. */
+  let signedBody: Uint8Array | null = null;
 
   if (inbox.mode === "server") {
-    const key = extractKey(c);
-    if (!key) return reply(c, { status: 401, code: "missing_api_key", message: "Send your API key as 'Authorization: Bearer <key>'" });
+    const scheme = inbox.signing_scheme;
+    if (scheme && signatureHeaderPresent(scheme, c.req.raw.headers)) {
+      // A signature header means "check the signature": a failure is final and never falls back to another credential.
+      let bytes: Uint8Array;
+      try {
+        bytes = await readCapped(c.req.raw, SIGNED_MAX_BODY_BYTES);
+      } catch (e) {
+        if (e instanceof PayloadError) return reply(c, { status: e.status, code: e.code, message: e.message });
+        throw e;
+      }
+      const secret = await unseal(env, inbox._signing_secret, `signing:${inbox.id}`);
+      const result = secret ? await verifySignature(scheme, secret, c.req.raw.headers, bytes) : { ok: false as const, reason: "The signing secret on this inbox can't be read. Set it again." };
+      if (!result.ok) {
+        // The sender is told no, and the attempt is kept in Spam with the reason so a misconfigured webhook can be diagnosed from the
+        // dashboard. What's kept is unverified, so it's capped (an attacker shouldn't be able to fill the database) and never emailed.
+        const failures = await hit(env, `sigfail:${inbox.id}`, 3600);
+        if (failures.count <= MAX_RECORDED_SIGNATURE_FAILURES_PER_HOUR) {
+          let fields: Fields = [];
+          try { fields = (await parsePayload(signedRequest(c.req.raw, bytes), SIGNED_MAX_BODY_BYTES)).fields; } catch { /* keep what we can: the reason matters more than the body */ }
+          await recordMessage(env, {
+            inbox, status: "filtered", fields, subject: "Signature check failed", error: { code: "invalid_signature", message: result.reason },
+            meta: { visitorHash: ip ? await hashVisitor(env, ip) : null, country, origin: c.req.header("Origin") ?? null, userAgent: c.req.header("User-Agent") ?? null, authVia: "signature", startedAt },
+          });
+        }
+        return reply(c, { status: 401, code: "invalid_signature", message: result.reason });
+      }
+      signedBody = bytes;
+    }
+  }
+
+  if (signedBody) {
+    // Verified by signature above. Signed requests share one rate-limit bucket per inbox (the provider's addresses vary).
+    authVia = "signature";
+    identity = `sig:${inbox.id}`;
+    origin = c.req.header("Origin") ?? null;
+  } else if (inbox.mode === "server") {
+    const found = extractKey(c);
+    if (!found) return reply(c, { status: 401, code: "missing_api_key", message: inbox.signing_scheme ? "Sign the request, or send your API key as 'Authorization: Bearer <key>'" : "Send your API key as 'Authorization: Bearer <key>'" });
+    const key = found.key;
     const hash = await sha256Hex(key);
-    const row = await env.DB.prepare("SELECT id, mapping_id, revoked_at FROM api_keys WHERE key_hash = ?")
+    const row = await env.DB.prepare("SELECT id, mapping_id, revoked_at, scope FROM api_keys WHERE key_hash = ?")
       .bind(hash)
-      .first<{ id: string; mapping_id: string; revoked_at: number | null }>();
+      .first<{ id: string; mapping_id: string; revoked_at: number | null; scope: string }>();
     if (!row || row.mapping_id !== inbox.id || row.revoked_at) {
       return reply(c, { status: 401, code: "invalid_api_key", message: "Invalid or revoked API key" });
     }
+    // A read key can list messages but never add them, and each kind of key works in one place only: header keys never go in a URL.
+    const wanted = found.via === "header" ? "send" : "hook";
+    if (row.scope !== wanted) {
+      return reply(c, { status: 403, code: "wrong_key_scope", message: row.scope === "read" ? "This is a read key. Use a send key to post messages." : found.via === "header" ? "This key is meant for a URL. Send a send key in the Authorization header." : "Only a URL key can be used in the address. Create one under Connect → Secret keys." });
+    }
     c.executionCtx.waitUntil(env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), row.id).run());
-    authVia = "api_key";
+    authVia = found.via === "url" ? "url_key" : "api_key";
     identity = `key:${row.id}`;
     origin = c.req.header("Origin") ?? null;
   } else {
@@ -168,7 +226,7 @@ ingest.post("/send/:slug", async (c) => {
   // 4) Parse + sanitise.
   let fields: Fields;
   try {
-    fields = (await parsePayload(c.req.raw)).fields;
+    fields = (await parsePayload(signedBody ? signedRequest(c.req.raw, signedBody) : c.req.raw, signedBody ? SIGNED_MAX_BODY_BYTES : undefined)).fields;
   } catch (e) {
     if (e instanceof PayloadError) return withCors({ status: e.status, code: e.code, message: e.message });
     throw e;

@@ -13,6 +13,7 @@ export const HINTS: Record<string, string> = {
   E_RESEND_BAD_KEY: "Resend didn't accept the API key. Create a new one and reconnect under Account settings → Resend.",
   E_RESEND_RATE_LIMIT: "Resend's rate limit was hit. Try again in a moment.",
   E_RESEND_QUOTA: "Your Resend sending quota is used up.",
+  invalid_signature: "The request said it was signed, but the signature didn't check out, so it was refused and nothing was emailed. The content below is exactly what arrived and is not trusted. Check that the sender uses the secret under Connect → Signed webhooks, that nothing in between changes the body, and for Standard Webhooks that the sender's clock is right.",
   honeypot: "A hidden field was filled in, which is almost always a bot.",
   blocked_keyword: "A blocked keyword matched the content.",
   too_many_links: "More links than this inbox allows.",
@@ -21,6 +22,7 @@ export const HINTS: Record<string, string> = {
 };
 
 export const SPAM_LABELS: Record<string, string> = {
+  invalid_signature: "Signature failed",
   honeypot: "Spam trap",
   blocked_keyword: "Blocked keyword",
   too_many_links: "Too many links",

@@ -10,7 +10,7 @@ export interface SubmissionMeta {
   country: string | null;
   origin: string | null;
   userAgent: string | null;
-  authVia: "api_key" | "origin" | "dashboard";
+  authVia: "api_key" | "url_key" | "signature" | "origin" | "dashboard";
   isTest?: boolean;
   startedAt: number;
 }

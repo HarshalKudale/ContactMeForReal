@@ -15,6 +15,7 @@ import { CloudflareConnect } from "@/components/cloudflare-connect";
 import { ResendConnect } from "@/components/resend-connect";
 import { PlanCard, VerifiedAddresses } from "@/components/cloudflare-account";
 import { safeReturn } from "@/lib/nav";
+import { ExportCard } from "@/components/export-card";
 
 function RetentionSetting({ days }: { days: number }) {
   const [value, setValue] = useState(String(days));
@@ -64,6 +65,7 @@ export default function SettingsPage() {
             <CardHeader><CardTitle className="text-base">Message retention</CardTitle><CardDescription>How long messages are kept before they're deleted automatically.</CardDescription></CardHeader>
             <CardContent><RetentionSetting days={i.default_retention_days} /></CardContent>
           </Card>
+          <ExportCard />
         </TabsContent>
 
         <TabsContent value="access" className="space-y-6 pt-4">

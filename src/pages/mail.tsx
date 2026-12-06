@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCheck, FlaskConical, Forward, Inbox as InboxIcon, Loader2, MailOpen, Pause, RefreshCw, Search, ShieldAlert, SlidersHorizontal, Star } from "lucide-react";
+import { AlertTriangle, CheckCheck, FlaskConical, Forward, Inbox as InboxIcon, ListChecks, Loader2, Mail, MailOpen, Pause, RefreshCw, Search, ShieldAlert, SlidersHorizontal, Star, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Toggle } from "@/components/ui/toggle";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { InboxDot } from "@/components/app-shell";
@@ -13,7 +15,7 @@ import { MessageAvatar } from "@/components/message-avatar";
 import { IconAction, MessageReader } from "@/components/message-reader";
 import { api, MAIL_KEYS, useApiMutation, useInboxes, useMessages, type Folder } from "@/lib/api";
 import { SPAM_LABELS } from "@/lib/hints";
-import { displaySubject, listTime, senderOf, snippetOf } from "@/lib/message";
+import { displaySubject, listTime, senderOf, severityOf, snippetOf, TONE_CLASS } from "@/lib/message";
 import { cn } from "@/lib/utils";
 import type { InboxWithStats, MessageRecord } from "@shared/types";
 
@@ -43,7 +45,11 @@ export default function MailPage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 250); return () => clearTimeout(t); }, [search]);
   // A different folder or inbox starts from a clean slate (and no stale open message).
-  useEffect(() => { setSearch(""); setUnreadOnly(false); }, [pathname]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // "Select" mode shows a checkbox on every row, which is the only way to start a selection on a touch screen (there is no hover).
+  const [selecting, setSelecting] = useState(false);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+  useEffect(() => { setSearch(""); setUnreadOnly(false); setPicked(new Set()); setSelecting(false); }, [pathname]);
 
   const filters = useMemo(
     () => ({ inbox: inboxId, folder, unread: unreadOnly || undefined, search: debounced || undefined }),
@@ -64,6 +70,18 @@ export default function MailPage() {
 
   const open = (id: string | null) => setParams(id ? { m: id } : {}, { replace: !id });
   const markAll = useApiMutation(() => api("/messages/read-all", { method: "POST", body: { inbox: inboxId } }), MAIL_KEYS);
+  const bulk = useApiMutation((v: { ids: string[]; action: "read" | "unread" | "delete" }) => api("/messages/bulk", { method: "POST", body: v }), MAIL_KEYS);
+  const runBulk = async (action: "read" | "unread" | "delete") => {
+    const ids = [...picked];
+    try {
+      // The server takes at most 200 at a time, so a long selection goes in batches.
+      for (let i = 0; i < ids.length; i += 200) await bulk.mutateAsync({ ids: ids.slice(i, i + 200), action });
+      if (action === "delete" && selected && picked.has(selected)) open(null);
+      setPicked(new Set()); setSelecting(false);
+      toast.success(action === "delete" ? `${ids.length} deleted` : `${ids.length} marked as ${action}`);
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const togglePick = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const star = useApiMutation((v: { id: string; starred: boolean }) => api(`/messages/${v.id}`, { method: "PATCH", body: { starred: v.starred } }), MAIL_KEYS);
 
   // Someone landed on an inbox that was deleted (or a bad link): go back to the combined view.
@@ -79,18 +97,30 @@ export default function MailPage() {
       {/* ---- list ---- */}
       <section className={cn("flex min-h-0 flex-col border-r", selected && "hidden md:flex")} aria-label="Messages">
         <div className="shrink-0 space-y-2 border-b p-3">
+          {picked.size > 0 || selecting ? (
+            <div className="flex items-center gap-1" role="toolbar" aria-label="Selected messages">
+              <IconAction label="Clear selection" onClick={() => { setPicked(new Set()); setSelecting(false); }}><X /></IconAction>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{picked.size > 0 ? `${picked.size} selected` : "Select messages"}</span>
+              <Button variant="ghost" size="sm" onClick={() => setPicked(new Set(messages.filter((m) => folder === "spam" || m.status === "received").map((m) => m.id)))}>Select all loaded</Button>
+              {folder !== "spam" && <IconAction label="Mark as read" disabled={bulk.isPending || picked.size === 0} onClick={() => void runBulk("read")}><MailOpen /></IconAction>}
+              {folder !== "spam" && <IconAction label="Mark as unread" disabled={bulk.isPending || picked.size === 0} onClick={() => void runBulk("unread")}><Mail /></IconAction>}
+              <IconAction label="Delete selected" disabled={bulk.isPending || picked.size === 0} onClick={() => setConfirmBulk(true)}><Trash2 /></IconAction>
+            </div>
+          ) : (
           <div className="flex items-center gap-2">
             <h1 className="min-w-0 flex-1 truncate text-base font-semibold">
               {inbox && <InboxDot id={inbox.id} paused={inbox.status === "paused"} className="mr-2 inline-block align-middle" />}
               {title}
               {folder === "inbox" && unreadTotal > 0 && <span className="ml-2 text-sm font-normal text-muted-foreground">{unreadTotal} unread</span>}
             </h1>
+            <IconAction label="Select messages" onClick={() => setSelecting(true)}><ListChecks /></IconAction>
             <IconAction label="Refresh" onClick={() => list.refetch()}><RefreshCw className={cn(list.isFetching && "animate-spin")} /></IconAction>
             {folder === "inbox" && (
               <IconAction label="Mark all as read" disabled={markAll.isPending || unreadTotal === 0} onClick={async () => { try { await markAll.mutateAsync(undefined as never); toast.success("All marked as read"); } catch (e) { toast.error((e as Error).message); } }}><CheckCheck /></IconAction>
             )}
             {inbox && <IconAction label="Inbox settings" to={`/inboxes/${inbox.id}`}><SlidersHorizontal /></IconAction>}
           </div>
+          )}
           <div className="flex items-center gap-2">
             <InputGroup className="flex-1">
               <InputGroupAddon><Search /></InputGroupAddon>
@@ -106,7 +136,7 @@ export default function MailPage() {
           {list.error && <p className="p-6 text-center text-sm text-destructive">{list.error.message}</p>}
           {!list.isLoading && !list.error && messages.length === 0 && <EmptyState folder={folder} inbox={inbox} searching={!!debounced || unreadOnly} noInboxes={!!noInboxes} />}
           {messages.map((m) => (
-            <Row key={m.id} m={m} active={m.id === selected} showInbox={!inboxId} inboxes={inboxes}
+            <Row key={m.id} m={m} active={m.id === selected} showInbox={!inboxId} inboxes={inboxes} checked={picked.has(m.id)} anyPicked={picked.size > 0 || selecting} onCheck={() => togglePick(m.id)}
               onOpen={() => open(m.id)} onStar={() => star.mutate({ id: m.id, starred: !m.starred })} />
           ))}
           {list.hasNextPage && (
@@ -116,6 +146,13 @@ export default function MailPage() {
           )}
         </div>
       </section>
+
+      <AlertDialog open={confirmBulk} onOpenChange={setConfirmBulk}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>Delete {picked.size} {picked.size === 1 ? "message" : "messages"}?</AlertDialogTitle><AlertDialogDescription>They're removed from your database for good. Email copies that were already sent aren't affected.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void runBulk("delete")}>Delete</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ---- reader ---- */}
       <section className={cn("min-h-0 bg-muted/20", !selected && "hidden md:block")} aria-label="Message">
@@ -139,8 +176,9 @@ function InboxStrip({ inbox }: { inbox: InboxWithStats }) {
   );
 }
 
-function Row({ m, active, showInbox, inboxes, onOpen, onStar }: { m: MessageRecord; active: boolean; showInbox: boolean; inboxes: InboxWithStats[]; onOpen: () => void; onStar: () => void }) {
+function Row({ m, active, showInbox, inboxes, checked, anyPicked, onCheck, onOpen, onStar }: { m: MessageRecord; active: boolean; showInbox: boolean; inboxes: InboxWithStats[]; checked: boolean; anyPicked: boolean; onCheck: () => void; onOpen: () => void; onStar: () => void }) {
   const who = senderOf(m);
+  const sev = severityOf(m);
   const unread = m.status === "received" && !m.read;
   const spam = m.status !== "received";
   const inbox = showInbox ? inboxes.find((i) => i.id === m.inbox_id) : undefined;
@@ -154,7 +192,11 @@ function Row({ m, active, showInbox, inboxes, onOpen, onStar }: { m: MessageReco
       )}
     >
       {unread && <span aria-label="Unread" className="absolute left-1 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-primary" />}
-      <MessageAvatar message={m} />
+      <div className="relative size-9 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <div className={cn("transition-opacity", (checked || anyPicked) ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0")}><MessageAvatar message={m} /></div>
+        <Checkbox checked={checked} onCheckedChange={onCheck} aria-label={`Select message from ${who.label}`}
+          className={cn("absolute left-2.5 top-2.5 transition-opacity", (checked || anyPicked) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")} />
+      </div>
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex items-baseline gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-sm", unread ? "font-semibold" : "font-medium text-foreground/90")}>{who.label}</span>
@@ -164,6 +206,7 @@ function Row({ m, active, showInbox, inboxes, onOpen, onStar }: { m: MessageReco
         <div className="truncate text-xs text-muted-foreground">{snippetOf(m) || "—"}</div>
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5 empty:hidden">
           {inbox && <span className="inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11px] text-muted-foreground"><InboxDot id={inbox.id} className="size-1.5" />{inbox.name}</span>}
+          {sev && <Badge variant="outline" className={cn("px-1.5 py-0 text-[11px]", TONE_CLASS[sev.tone])}>{sev.label}</Badge>}
           {spam && <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] text-destructive"><ShieldAlert className="size-3" />{SPAM_LABELS[m.error_code ?? ""] ?? "Blocked"}</Badge>}
           {m.is_test && <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px]"><FlaskConical className="size-3" />test</Badge>}
           {m.forward_status === "failed" && <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] text-destructive"><AlertTriangle className="size-3" />copy failed</Badge>}

@@ -5,9 +5,35 @@ const field = (m: MessageRecord, re: RegExp) => m.payload.find(([k, v]) => re.te
 /** Who a message is from, as far as the form told us: the name field, and the visitor's email (the reply-to). */
 export function senderOf(m: MessageRecord): { name: string; email: string; label: string } {
   const email = m.reply_to ?? field(m, /e-?mail/i);
-  const name = field(m, /^(full[ _-]?)?name$/i) || [field(m, /^first[ _-]?name$/i), field(m, /^last[ _-]?name$/i)].filter(Boolean).join(" ");
+  let name = field(m, /^(full[ _-]?)?name$/i) || [field(m, /^first[ _-]?name$/i), field(m, /^last[ _-]?name$/i)].filter(Boolean).join(" ");
+  // A webhook or agent has no visitor: the thing that sent it is the "sender" (a `source`/`service` field, else the inbox).
+  if (!name && !email && m.inbox_kind && m.inbox_kind !== "form") name = field(m, /^(source|service|app|agent|bot|sender|from|host|system)$/i) || m.inbox_name || "";
   return { name, email, label: name || email || "Anonymous" };
 }
+
+export type Tone = "danger" | "warn" | "success" | "info";
+const TONES: [RegExp, Tone][] = [
+  [/^(error|err|fail(ed|ure)?|critical|crit|fatal|down|alert|panic|broken)$/i, "danger"],
+  [/^(warn(ing)?|degraded|slow|retry|flaky)$/i, "warn"],
+  [/^(ok|success(ful)?|pass(ed)?|up|resolved|done|healthy|recovered|complete(d)?)$/i, "success"],
+  [/^(info|notice|started|running|deployed|debug)$/i, "info"],
+];
+
+/** A status word an automation put in the message (`level`, `severity`, `status`...), for a coloured badge. Not for forms. */
+export function severityOf(m: MessageRecord): { label: string; tone: Tone } | null {
+  if (m.inbox_kind === "form") return null;
+  const v = field(m, /^(level|severity|status|state|result|priority)$/i);
+  if (!v || v.length > 24) return null;
+  const tone = TONES.find(([re]) => re.test(v))?.[1];
+  return tone ? { label: v.toLowerCase(), tone } : null;
+}
+
+export const TONE_CLASS: Record<Tone, string> = {
+  danger: "border-destructive/40 text-destructive",
+  warn: "border-amber-500/40 text-amber-600 dark:text-amber-400",
+  success: "border-emerald-500/40 text-emerald-600 dark:text-emerald-400",
+  info: "text-muted-foreground",
+};
 
 /** The visitor's actual message: the usual field names first, otherwise the longest value. */
 export function bodyOf(m: MessageRecord): string {

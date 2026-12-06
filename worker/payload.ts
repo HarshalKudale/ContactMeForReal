@@ -43,7 +43,7 @@ export function stripTags(v: string): string {
   return out;
 }
 
-async function readCapped(req: Request, limit: number): Promise<Uint8Array> {
+export async function readCapped(req: Request, limit: number): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > limit) throw new PayloadError(413, "payload_too_large", `Payload exceeds ${limit} bytes`);
   if (!req.body) return new Uint8Array(0);
@@ -87,9 +87,9 @@ export interface ParsedPayload {
   contentType: "json" | "form";
 }
 
-export async function parsePayload(req: Request): Promise<ParsedPayload> {
+export async function parsePayload(req: Request, maxBytes = MAX_BODY_BYTES): Promise<ParsedPayload> {
   const ct = (req.headers.get("content-type") ?? "").toLowerCase();
-  const bytes = await readCapped(req, MAX_BODY_BYTES);
+  const bytes = await readCapped(req, maxBytes);
   const entries: [string, unknown][] = [];
   let kind: "json" | "form";
 

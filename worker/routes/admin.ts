@@ -1,6 +1,8 @@
+import { seal } from "../secret-box";
+import { generateSigningSecret, validSecret } from "../signing";
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
-import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord, WorkersPlanSetting } from "../../shared/types";
+import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, KeyScope, MessageRecord, WorkersPlanSetting } from "../../shared/types";
 import { VERSION } from "../env";
 import {
   authState, changePassword, checkPassword, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
@@ -372,13 +374,13 @@ admin.post("/inboxes", async (c) => {
   const now = Date.now();
   // receiver_email / sender_domain / verified_at are legacy NOT NULL columns of the `mappings` table; see schema.ts.
   await c.env.DB.prepare(
-    `INSERT INTO mappings (id, slug, name, description, status, mode, sender_email, sender_name, sender_domain, receiver_email, subject_template,
+    `INSERT INTO mappings (id, slug, name, description, status, mode, kind, sender_email, sender_name, sender_domain, receiver_email, subject_template,
        reply_to_field, forward_enabled, forward_provider, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
        daily_limit, retention_days, verified_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
-      id, input.slug, input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name,
+      id, input.slug, input.name, input.description, input.status, input.mode, input.kind, input.sender_email, input.sender_name,
       input.sender_email.split("@")[1] ?? "", input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0,
       input.forward_provider, JSON.stringify(input.forward_to), JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "",
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days, now, now,
@@ -411,12 +413,12 @@ admin.patch("/inboxes/:id", async (c) => {
   const blocked = await checkForwarding(c, input, existing);
   if (blocked) return blocked;
   await c.env.DB.prepare(
-    `UPDATE mappings SET name=?, description=?, status=?, mode=?, sender_email=?, sender_name=?, sender_domain=?, subject_template=?,
+    `UPDATE mappings SET name=?, description=?, status=?, mode=?, kind=?, sender_email=?, sender_name=?, sender_domain=?, subject_template=?,
        reply_to_field=?, forward_enabled=?, forward_provider=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
        rate_limit_window=?, daily_limit=?, retention_days=?, updated_at=? WHERE id=?`,
   )
     .bind(
-      input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name, input.sender_email.split("@")[1] ?? "",
+      input.name, input.description, input.status, input.mode, input.kind, input.sender_email, input.sender_name, input.sender_email.split("@")[1] ?? "",
       input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0, input.forward_provider, JSON.stringify(input.forward_to),
       JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? existing._turnstile_secret,
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days,
@@ -456,10 +458,10 @@ admin.post("/inboxes/:id/send-test", async (c) => {
 
 // ---- API keys ------------------------------------------------------------------------------
 
-async function createKey(env: Env, inboxId: string, name: string): Promise<string> {
+async function createKey(env: Env, inboxId: string, name: string, scope: KeyScope = "send"): Promise<string> {
   const key = `cmfr_${randomToken(32)}`;
-  await env.DB.prepare("INSERT INTO api_keys (id, mapping_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(uuid(), inboxId, name.slice(0, 60), key.slice(0, 11), await sha256Hex(key), Date.now())
+  await env.DB.prepare("INSERT INTO api_keys (id, mapping_id, name, scope, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(uuid(), inboxId, name.slice(0, 60), scope, key.slice(0, 11), await sha256Hex(key), Date.now())
     .run();
   return key;
 }
@@ -467,12 +469,37 @@ async function createKey(env: Env, inboxId: string, name: string): Promise<strin
 admin.post("/inboxes/:id/keys", async (c) => {
   const m = await getInboxById(c.env, c.req.param("id"));
   if (!m) return err(c, 404, "not_found", "Inbox not found");
-  const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
-  const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim() : "API key";
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown; scope?: unknown } | null;
+  const scope: KeyScope = body?.scope === "read" ? "read" : body?.scope === "hook" ? "hook" : "send";
+  // A website form is posted to straight from visitors' browsers; only read keys make sense for it.
+  if (scope !== "read" && m.mode === "browser") return err(c, 400, "validation", "Website inboxes are posted to from the browser and don't use send keys. Create a read key instead.", "scope");
+  const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim() : scope === "read" ? "Read key" : scope === "hook" ? "URL key" : "API key";
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE mapping_id = ? AND revoked_at IS NULL").bind(m.id).first<{ n: number }>();
   if ((count?.n ?? 0) >= 10) return err(c, 400, "too_many_keys", "Revoke an unused key first (max 10 active keys per inbox).");
-  const key = await createKey(c.env, m.id, name);
+  const key = await createKey(c.env, m.id, name, scope);
   return c.json({ ok: true, api_key: key }, 201);
+});
+
+/** Signed webhooks. Set (paste) or generate a secret; a generated one is returned once, never again. */
+admin.put("/inboxes/:id/signing", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  if (!m) return err(c, 404, "not_found", "Inbox not found");
+  if (m.mode !== "server") return err(c, 400, "validation", "Signed webhooks are for inboxes that use secret keys.", "scheme");
+  const body = (await c.req.json().catch(() => null)) as { scheme?: unknown; secret?: unknown } | null;
+  const scheme = body?.scheme;
+  if (scheme !== "github" && scheme !== "standard") return err(c, 400, "validation", "scheme must be github or standard.", "scheme");
+  const pasted = typeof body?.secret === "string" ? body.secret.trim() : "";
+  if (pasted && !validSecret(scheme, pasted)) return err(c, 400, "validation", scheme === "standard" ? "That isn't a valid signing secret. It should look like whsec_ followed by base64." : "That secret isn't usable.", "secret");
+  const secret = pasted || generateSigningSecret(scheme);
+  await c.env.DB.prepare("UPDATE mappings SET signing_scheme = ?, signing_secret = ?, updated_at = ? WHERE id = ?")
+    .bind(scheme, await seal(c.env, secret, `signing:${m.id}`), Date.now(), m.id)
+    .run();
+  return c.json({ ok: true, ...(pasted ? {} : { secret }) });
+});
+
+admin.delete("/inboxes/:id/signing", async (c) => {
+  await c.env.DB.prepare("UPDATE mappings SET signing_scheme = '', signing_secret = '', updated_at = ? WHERE id = ?").bind(Date.now(), c.req.param("id")).run();
+  return c.json({ ok: true });
 });
 
 admin.delete("/inboxes/:id/keys/:keyId", async (c) => {
@@ -489,13 +516,13 @@ interface MessageRow {
   error_code: string | null; error_message: string | null; subject: string; reply_to: string | null; payload: string;
   forward_status: MessageRecord["forward_status"]; forward_to: string; forward_error_code: string | null; forward_error_message: string | null;
   email_id: string | null; visitor_hash: string | null; country: string | null; origin: string | null; user_agent: string | null;
-  auth_via: string | null; duration_ms: number | null; created_at: number; inbox_name?: string; inbox_slug?: string;
+  auth_via: string | null; duration_ms: number | null; created_at: number; inbox_name?: string; inbox_slug?: string; inbox_kind?: MessageRecord["inbox_kind"];
 }
 
 const MESSAGE_COLUMNS =
   "m.id, m.mapping_id AS inbox_id, m.status, m.is_test, m.read_at, m.starred, m.error_code, m.error_message, m.subject, m.reply_to, m.payload, " +
   "m.forward_status, m.forward_to, m.forward_error_code, m.forward_error_message, m.email_id, m.visitor_hash, m.country, m.origin, m.user_agent, " +
-  "m.auth_via, m.duration_ms, m.created_at, mp.name AS inbox_name, mp.slug AS inbox_slug";
+  "m.auth_via, m.duration_ms, m.created_at, mp.name AS inbox_name, mp.slug AS inbox_slug, mp.kind AS inbox_kind";
 const MESSAGE_FROM = "FROM messages m JOIN mappings mp ON mp.id = m.mapping_id";
 
 function rowToMessage(r: MessageRow): MessageRecord {
@@ -553,6 +580,56 @@ admin.patch("/messages/:id", async (c) => {
   const res = await c.env.DB.prepare(`UPDATE messages SET ${sets.join(", ")} WHERE id = ?`).bind(...args, c.req.param("id")).run();
   if (!res.meta.changes) return err(c, 404, "not_found", "Message not found");
   return c.json({ ok: true });
+});
+
+/** Bulk actions on a selection from the list. At most 200 at a time; spam rows can only be deleted. */
+admin.post("/messages/bulk", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { ids?: unknown; action?: unknown } | null;
+  const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.filter((x): x is string => typeof x === "string"))] : [];
+  if (ids.length === 0 || ids.length > 200) return err(c, 400, "validation", "Select between 1 and 200 messages.", "ids");
+  const marks = ids.map(() => "?").join(",");
+  switch (body?.action) {
+    case "read": await c.env.DB.prepare(`UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE status = 'received' AND id IN (${marks})`).bind(Date.now(), ...ids).run(); break;
+    case "unread": await c.env.DB.prepare(`UPDATE messages SET read_at = NULL WHERE status = 'received' AND id IN (${marks})`).bind(...ids).run(); break;
+    case "star": await c.env.DB.prepare(`UPDATE messages SET starred = 1 WHERE status = 'received' AND id IN (${marks})`).bind(...ids).run(); break;
+    case "delete": await c.env.DB.prepare(`DELETE FROM messages WHERE id IN (${marks})`).bind(...ids).run(); break;
+    default: return err(c, 400, "validation", "action must be read, unread, star or delete.", "action");
+  }
+  return c.json({ ok: true, count: ids.length });
+});
+
+/**
+ * Raw pages for exporting. The Worker only pages through rows; the dashboard turns them into CSV or JSON in the browser, so
+ * a big export costs no CPU here (Workers Free allows 10 ms) and the column list (every field name ever seen) falls out of the
+ * data. `before` is the opaque cursor from the previous page.
+ */
+admin.get("/export", async (c) => {
+  const q = c.req.query();
+  const where: string[] = [];
+  const args: unknown[] = [];
+  const folder = q.folder ?? "inbox";
+  if (folder === "inbox") where.push("m.status = 'received'");
+  else if (folder === "spam") where.push("m.status <> 'received'");
+  else if (folder !== "all") return err(c, 400, "validation", "folder must be inbox, spam or all.", "folder");
+  if (q.inbox) { where.push("m.mapping_id = ?"); args.push(q.inbox); }
+  let total: number | undefined;
+  if (!q.before) {
+    total = (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM messages m ${where.length ? "WHERE " + where.join(" AND ") : ""}`).bind(...args).first<{ n: number }>())?.n ?? 0;
+  } else {
+    const [at, id] = q.before.split(":");
+    if (!/^\d+$/.test(at ?? "") || !id) return err(c, 400, "validation", "Bad cursor.", "before");
+    where.push("(m.created_at < ? OR (m.created_at = ? AND m.id < ?))");
+    args.push(Number(at), Number(at), id);
+  }
+  const limit = Math.min(1000, Math.max(1, Number(q.limit ?? 500) || 500));
+  const rows = (await c.env.DB.prepare(
+    `SELECT m.id, mp.name AS inbox_name, m.status, m.read_at, m.starred, m.subject, m.reply_to, m.payload, m.forward_status, m.country, m.origin, m.created_at
+     FROM messages m JOIN mappings mp ON mp.id = m.mapping_id ${where.length ? "WHERE " + where.join(" AND ") : ""}
+     ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
+  ).bind(...args, limit + 1).all<{ id: string; created_at: number }>()).results;
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return c.json({ ok: true, total, rows: page, next_before: rows.length > limit && last ? `${last.created_at}:${last.id}` : null });
 });
 
 /** "Mark all as read", for everything or for one inbox. */
