@@ -1,9 +1,10 @@
 import type { Env } from "./env";
-import type { ApiKey, Filters, ForwardProvider, Inbox, InboxKind, InboxMode, InboxWithStats } from "../shared/types";
+import type { ApiKey, Filters, ForwardProvider, Inbox, InboxKind, InboxMode, InboxWithStats, MatchRule } from "../shared/types";
 import { DEFAULT_FILTERS } from "../shared/types";
 import { isEmail, normalizeFilters } from "./filters";
 import { normalizeOrigin } from "./origins";
 import { isValidFieldName } from "./payload";
+import { parseRules, storedRules } from "./match";
 
 /** A row of the `mappings` table (the table behind inboxes; see the naming note in schema.ts). */
 export interface InboxRow {
@@ -20,6 +21,7 @@ export interface InboxRow {
   kind: string;
   signing_scheme: string;
   signing_secret: string;
+  forward_rules: string;
   forward_enabled: number;
   forward_provider: string;
   forward_to: string;
@@ -74,6 +76,7 @@ export function rowToInbox(r: InboxRow): InternalInbox {
     updated_at: r.updated_at,
     _turnstile_secret: r.turnstile_secret,
     _signing_secret: r.signing_secret ?? "",
+    forward_rules: storedRules(r.forward_rules ?? "[]"),
     signing_scheme: r.mode === "server" && (r.signing_scheme === "github" || r.signing_scheme === "standard") && r.signing_secret ? r.signing_scheme : "",
     signing_configured: r.mode === "server" && !!r.signing_scheme && !!r.signing_secret,
   };
@@ -109,11 +112,15 @@ export async function listInboxesWithStats(env: Env): Promise<InboxWithStats[]> 
        FROM messages GROUP BY mapping_id`,
     ).all<{ mapping_id: string; total: number; unread: number; spam: number; forward_failed: number; last_at: number | null }>()
   ).results;
+  const dest = (
+    await env.DB.prepare("SELECT mapping_id, COUNT(*) AS n, SUM(last_status = 'failed') AS failed FROM destinations WHERE enabled = 1 GROUP BY mapping_id").all<{ mapping_id: string; n: number; failed: number }>()
+  ).results;
   return rows.map((r) => {
     const s = stats.find((x) => x.mapping_id === r.id);
+    const d = dest.find((x) => x.mapping_id === r.id);
     return {
       ...publicInbox(rowToInbox(r)),
-      stats: { total: s?.total ?? 0, unread: s?.unread ?? 0, spam: s?.spam ?? 0, forward_failed: s?.forward_failed ?? 0, last_at: s?.last_at ?? null },
+      stats: { total: s?.total ?? 0, unread: s?.unread ?? 0, spam: s?.spam ?? 0, forward_failed: s?.forward_failed ?? 0, destinations: d?.n ?? 0, destination_failed: d?.failed ?? 0, last_at: s?.last_at ?? null },
     };
   });
 }
@@ -139,6 +146,7 @@ export interface InboxInput {
   description: string;
   mode: InboxMode;
   kind: InboxKind;
+  forward_rules: MatchRule[];
   status: "active" | "paused";
   forward_enabled: boolean;
   forward_provider: ForwardProvider;
@@ -208,6 +216,9 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
   const kindIn = pick("kind", existing?.kind ?? (mode === "browser" ? "form" : "generic"));
   if (kindIn !== "form" && kindIn !== "webhook" && kindIn !== "generic") throw new ValidationError("kind must be 'form', 'webhook' or 'generic'", "kind");
   const kind: InboxKind = kindIn;
+  const rulesIn = parseRules(pick("forward_rules", existing?.forward_rules ?? []));
+  if (!rulesIn.ok) throw new ValidationError(rulesIn.message, "forward_rules");
+  const forward_rules = rulesIn.rules;
   const status = pick("status", existing?.status ?? "active");
   if (status !== "active" && status !== "paused") throw new ValidationError("status must be 'active' or 'paused'", "status");
 
@@ -269,6 +280,7 @@ export function parseInboxInput(body: unknown, existing?: InternalInbox): InboxI
     description,
     mode,
     kind,
+    forward_rules,
     status,
     forward_enabled,
     forward_provider,

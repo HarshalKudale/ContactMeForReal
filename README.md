@@ -64,6 +64,16 @@ When you create an inbox you say what it is for. The kind starts you off with se
 | **Webhook or agent** | Secret keys, nothing required, no honeypot | The source (`source`, `service`, `app`…, else the inbox name) and a coloured badge from `status` / `level` / `severity` (error, warn, ok…) |
 | **General** | Your choice of browser or key posting, nothing required | Plain messages |
 
+## Chat and push destinations
+
+Under an inbox's **Forward** tab, **Chat and push** can send each new message to **Discord**, **Slack**, **Telegram** or **ntfy** (push to your phone), next to or instead of email. Up to 5 per inbox, each with its own on/off switch, a **Test** button and optional **conditions**.
+
+- **Conditions** ("send only when `status` is `error`") are a short list of checks on a message's fields; all must hold, capitals don't matter. The same conditions are available for email copies. Leave them empty to send everything.
+- **Safety:** only the services' own addresses are accepted (a Discord webhook must really be on discord.com, and so on), requests never follow redirects, and every webhook address, bot token and topic is stored encrypted and never shown again. Text from strangers can't ping `@everyone` or format your chat.
+- **What's sent:** the headline (`title`), the text (`message`) and the other fields, with a colour or priority from `status` / `level` / `severity`. Spam, filtered messages and failed signatures are never sent.
+- A failing destination never affects the sender or your email copy. It shows as failing on the destination and in the inbox header, with the service's reason. There is no automatic retry beyond one quick second attempt, and destinations are not notified of old messages.
+- **ntfy:** topics on ntfy.sh are public, so use the generated long random one.
+
 ## Reading and exporting
 
 - **Select messages** in the list (hover the avatar for a checkbox) to mark them read or unread, or delete them in bulk.

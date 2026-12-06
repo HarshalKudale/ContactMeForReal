@@ -19,6 +19,7 @@ import { BasicsSection, ContentSection, FiltersSection, SecuritySection, draftTo
 import { api, MAIL_KEYS, timeAgo, useApiMutation, useInbox, useInstance } from "@/lib/api";
 import { ExportCard } from "@/components/export-card";
 import { SigningCard } from "@/components/signing-card";
+import { DestinationsSection } from "@/components/destinations-section";
 import { kindMeta } from "@/lib/kinds";
 import type { KeyScope } from "@shared/types";
 
@@ -158,8 +159,12 @@ export default function InboxSettings() {
 
         <TabsContent value="forward" className="space-y-6 pt-4">
           <Card>
-            <CardHeader><CardTitle className="text-base">Email</CardTitle><CardDescription>Optional. The inbox keeps every message; this also emails a copy of each new one. More ways to forward (chat apps, push) can sit next to it later.</CardDescription></CardHeader>
+            <CardHeader><CardTitle className="text-base">Email</CardTitle><CardDescription>Optional. The inbox keeps every message; this also emails a copy of each new one. Changes here are saved with “Save changes”.</CardDescription></CardHeader>
             <CardContent><EmailCopies d={d} set={set} /></CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle className="text-base">Chat and push</CardTitle><CardDescription>Optional. Also send each new message to Discord, Slack, Telegram or your phone (ntfy). Spam and rejected requests are never sent.</CardDescription></CardHeader>
+            <CardContent><DestinationsSection inboxId={m.id} destinations={data!.destinations ?? []} /></CardContent>
           </Card>
         </TabsContent>
 

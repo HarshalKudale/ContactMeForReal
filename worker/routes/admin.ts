@@ -1,5 +1,7 @@
 import { seal } from "../secret-box";
 import { generateSigningSecret, validSecret } from "../signing";
+import { parseRules } from "../match";
+import { DESTINATION_TYPES, MAX_DESTINATIONS_PER_INBOX, deliverRow, noticeFrom, notifyDestinations, parseDestinationConfig, rowToDestination, sealConfig, type DestinationRow } from "../destinations";
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, KeyScope, MessageRecord, WorkersPlanSetting } from "../../shared/types";
@@ -375,13 +377,13 @@ admin.post("/inboxes", async (c) => {
   // receiver_email / sender_domain / verified_at are legacy NOT NULL columns of the `mappings` table; see schema.ts.
   await c.env.DB.prepare(
     `INSERT INTO mappings (id, slug, name, description, status, mode, kind, sender_email, sender_name, sender_domain, receiver_email, subject_template,
-       reply_to_field, forward_enabled, forward_provider, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
+       reply_to_field, forward_rules, forward_enabled, forward_provider, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
        daily_limit, retention_days, verified_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id, input.slug, input.name, input.description, input.status, input.mode, input.kind, input.sender_email, input.sender_name,
-      input.sender_email.split("@")[1] ?? "", input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0,
+      input.sender_email.split("@")[1] ?? "", input.subject_template, input.reply_to_field, JSON.stringify(input.forward_rules), input.forward_enabled ? 1 : 0,
       input.forward_provider, JSON.stringify(input.forward_to), JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "",
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days, now, now,
     )
@@ -396,7 +398,8 @@ admin.get("/inboxes/:id", async (c) => {
   const m = await getInboxById(c.env, c.req.param("id"));
   if (!m) return err(c, 404, "not_found", "Inbox not found");
   const keys = (await c.env.DB.prepare("SELECT * FROM api_keys WHERE mapping_id = ? ORDER BY created_at DESC").bind(m.id).all()).results.map(rowToKey);
-  return c.json({ ok: true, inbox: publicInbox(m), keys });
+  const destinations = (await destRows(c.env, m.id)).map(rowToDestination);
+  return c.json({ ok: true, inbox: publicInbox(m), keys, destinations });
 });
 
 admin.patch("/inboxes/:id", async (c) => {
@@ -414,12 +417,12 @@ admin.patch("/inboxes/:id", async (c) => {
   if (blocked) return blocked;
   await c.env.DB.prepare(
     `UPDATE mappings SET name=?, description=?, status=?, mode=?, kind=?, sender_email=?, sender_name=?, sender_domain=?, subject_template=?,
-       reply_to_field=?, forward_enabled=?, forward_provider=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
+       reply_to_field=?, forward_rules=?, forward_enabled=?, forward_provider=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
        rate_limit_window=?, daily_limit=?, retention_days=?, updated_at=? WHERE id=?`,
   )
     .bind(
       input.name, input.description, input.status, input.mode, input.kind, input.sender_email, input.sender_name, input.sender_email.split("@")[1] ?? "",
-      input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0, input.forward_provider, JSON.stringify(input.forward_to),
+      input.subject_template, input.reply_to_field, JSON.stringify(input.forward_rules), input.forward_enabled ? 1 : 0, input.forward_provider, JSON.stringify(input.forward_to),
       JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? existing._turnstile_secret,
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days,
       Date.now(), existing.id,
@@ -433,6 +436,7 @@ admin.delete("/inboxes/:id", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM messages WHERE mapping_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM api_keys WHERE mapping_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM destinations WHERE mapping_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM mappings WHERE id = ?").bind(id),
   ]);
   return c.json({ ok: true });
@@ -453,7 +457,65 @@ admin.post("/inboxes/:id/send-test", async (c) => {
   if (out.forward?.status === "failed") {
     return c.json({ ok: false, record_id: out.recordId, error: { code: out.forward.error?.code ?? "forward_failed", message: out.forward.error?.message ?? "The message was stored but couldn't be forwarded." } }, 502);
   }
-  return c.json({ ok: true, record_id: out.recordId, forwarded: out.forward?.status === "sent" });
+  // The test also goes to chat / push destinations (ignoring their rules), since this is how people check a new setup.
+  const link = `${new URL(c.req.url).origin}/mail/inbox/${m.id}?m=${out.recordId}`;
+  const pushed = await notifyDestinations(c.env, m.id, noticeFrom({ inboxName: m.name, kind: m.kind, subject: "Test message", fields, url: link, at: Date.now() }), fields, { ignoreRules: true });
+  return c.json({ ok: true, record_id: out.recordId, forwarded: out.forward?.status === "sent", destinations: pushed });
+});
+
+// ---- destinations (chat and push) -------------------------------------------------------------
+
+const destRows = async (env: Env, inboxId: string) =>
+  (await env.DB.prepare("SELECT * FROM destinations WHERE mapping_id = ? ORDER BY created_at").bind(inboxId).all<DestinationRow>()).results;
+
+admin.post("/inboxes/:id/destinations", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  if (!m) return err(c, 404, "not_found", "Inbox not found");
+  const body = (await c.req.json().catch(() => null)) as { type?: unknown; name?: unknown; config?: unknown; rules?: unknown } | null;
+  if (typeof body?.type !== "string" || !(DESTINATION_TYPES as string[]).includes(body.type)) return err(c, 400, "validation", "Choose Discord, Slack, Telegram or ntfy.", "type");
+  const parsed = parseDestinationConfig(body.type, body.config);
+  if (!parsed.ok) return err(c, 400, "validation", parsed.message, parsed.field);
+  const rules = parseRules(body.rules);
+  if (!rules.ok) return err(c, 400, "validation", rules.message, "rules");
+  if ((await destRows(c.env, m.id)).length >= MAX_DESTINATIONS_PER_INBOX) return err(c, 400, "too_many_destinations", `At most ${MAX_DESTINATIONS_PER_INBOX} destinations per inbox.`);
+  const id = uuid();
+  const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : parsed.defaultName;
+  await c.env.DB.prepare("INSERT INTO destinations (id, mapping_id, type, name, summary, config, enabled, rules, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
+    .bind(id, m.id, body.type, name, parsed.summary, await sealConfig(c.env, id, parsed.config), JSON.stringify(rules.rules), Date.now())
+    .run();
+  const row = await c.env.DB.prepare("SELECT * FROM destinations WHERE id = ?").bind(id).first<DestinationRow>();
+  return c.json({ ok: true, destination: rowToDestination(row!) }, 201);
+});
+
+/** Name, on/off and rules can change. The credentials can't: to use different ones, remove the destination and add it again. */
+admin.patch("/inboxes/:id/destinations/:did", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM destinations WHERE id = ? AND mapping_id = ?").bind(c.req.param("did"), c.req.param("id")).first<DestinationRow>();
+  if (!row) return err(c, 404, "not_found", "Destination not found");
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown; enabled?: unknown; rules?: unknown } | null;
+  const rules = body?.rules === undefined ? null : parseRules(body.rules);
+  if (rules && !rules.ok) return err(c, 400, "validation", rules.message, "rules");
+  const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : row.name;
+  const enabled = typeof body?.enabled === "boolean" ? (body.enabled ? 1 : 0) : row.enabled;
+  await c.env.DB.prepare("UPDATE destinations SET name = ?, enabled = ?, rules = ? WHERE id = ?")
+    .bind(name, enabled, rules?.ok ? JSON.stringify(rules.rules) : row.rules, row.id)
+    .run();
+  return c.json({ ok: true, destination: rowToDestination((await c.env.DB.prepare("SELECT * FROM destinations WHERE id = ?").bind(row.id).first<DestinationRow>())!) });
+});
+
+admin.delete("/inboxes/:id/destinations/:did", async (c) => {
+  await c.env.DB.prepare("DELETE FROM destinations WHERE id = ? AND mapping_id = ?").bind(c.req.param("did"), c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+/** Sends a sample notification to this one destination now (even if it is switched off or its rules wouldn't match). */
+admin.post("/inboxes/:id/destinations/:did/test", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  const row = m && (await c.env.DB.prepare("SELECT * FROM destinations WHERE id = ? AND mapping_id = ?").bind(c.req.param("did"), m.id).first<DestinationRow>());
+  if (!m || !row) return err(c, 404, "not_found", "Destination not found");
+  const fields: [string, string][] = [["title", "Test notification"], ["message", "If you can read this, this destination works."], ["status", "ok"], ["source", "MailLess"]];
+  const outcome = await deliverRow(c.env, row, noticeFrom({ inboxName: m.name, kind: m.kind, subject: "Test notification", fields, url: `${new URL(c.req.url).origin}/mail/inbox/${m.id}`, at: Date.now() }));
+  if (!outcome.ok) return err(c, 502, "delivery_failed", outcome.error);
+  return c.json({ ok: true });
 });
 
 // ---- API keys ------------------------------------------------------------------------------

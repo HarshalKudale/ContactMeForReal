@@ -22,6 +22,7 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 3, run: addForwardProvider },
   { version: 4, run: addKindAndKeyScope },
   { version: 5, run: addSigning },
+  { version: 6, run: addDestinations },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -125,6 +126,27 @@ export async function addForwardProvider(db: D1Database): Promise<void> {
  * inbox in server mode was mostly a backend posting contact forms. No filter or setting is touched: kind is only a label
  * for how the dashboard shows the inbox. Every existing key keeps working as a `send` key.
  */
+export async function addDestinations(db: D1Database): Promise<void> {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS destinations (
+      id          TEXT PRIMARY KEY,
+      mapping_id  TEXT NOT NULL,
+      type        TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      summary     TEXT NOT NULL,
+      config      TEXT NOT NULL,
+      enabled     INTEGER NOT NULL DEFAULT 1,
+      rules       TEXT NOT NULL DEFAULT '[]',
+      last_status TEXT,
+      last_error  TEXT,
+      last_at     INTEGER,
+      created_at  INTEGER NOT NULL
+    )`),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_destinations_mapping ON destinations(mapping_id)"),
+  ]);
+  if (!(await columnsOf(db, "mappings")).has("forward_rules")) await db.prepare("ALTER TABLE mappings ADD COLUMN forward_rules TEXT NOT NULL DEFAULT '[]'").run();
+}
+
 export async function addSigning(db: D1Database): Promise<void> {
   const cols = await columnsOf(db, "mappings");
   if (!cols.has("signing_scheme")) await db.prepare("ALTER TABLE mappings ADD COLUMN signing_scheme TEXT NOT NULL DEFAULT ''").run();

@@ -1,3 +1,4 @@
+import { severityFromFields, type Tone } from "@shared/severity";
 import type { MessageRecord } from "@shared/types";
 
 const field = (m: MessageRecord, re: RegExp) => m.payload.find(([k, v]) => re.test(k) && v.trim())?.[1].trim() ?? "";
@@ -11,21 +12,11 @@ export function senderOf(m: MessageRecord): { name: string; email: string; label
   return { name, email, label: name || email || "Anonymous" };
 }
 
-export type Tone = "danger" | "warn" | "success" | "info";
-const TONES: [RegExp, Tone][] = [
-  [/^(error|err|fail(ed|ure)?|critical|crit|fatal|down|alert|panic|broken)$/i, "danger"],
-  [/^(warn(ing)?|degraded|slow|retry|flaky)$/i, "warn"],
-  [/^(ok|success(ful)?|pass(ed)?|up|resolved|done|healthy|recovered|complete(d)?)$/i, "success"],
-  [/^(info|notice|started|running|deployed|debug)$/i, "info"],
-];
+export type { Tone };
 
-/** A status word an automation put in the message (`level`, `severity`, `status`...), for a coloured badge. Not for forms. */
+/** A status word an automation put in the message, for a coloured badge. Not for forms. */
 export function severityOf(m: MessageRecord): { label: string; tone: Tone } | null {
-  if (m.inbox_kind === "form") return null;
-  const v = field(m, /^(level|severity|status|state|result|priority)$/i);
-  if (!v || v.length > 24) return null;
-  const tone = TONES.find(([re]) => re.test(v))?.[1];
-  return tone ? { label: v.toLowerCase(), tone } : null;
+  return m.inbox_kind === "form" ? null : severityFromFields(m.payload);
 }
 
 export const TONE_CLASS: Record<Tone, string> = {

@@ -68,6 +68,8 @@ export interface Inbox {
   /** Signed webhooks. The secret itself is never sent to the dashboard. */
   signing_scheme: SigningScheme;
   signing_configured: boolean;
+  /** Email copies are only sent for messages that match. Empty means every message. */
+  forward_rules: MatchRule[];
   /** Email forwarding is optional. When off, messages only land in this inbox. */
   forward_enabled: boolean;
   /** Which service sends the email copies. */
@@ -103,6 +105,9 @@ export interface InboxWithStats extends Inbox {
     spam: number;
     /** Received messages whose email forward failed. */
     forward_failed: number;
+    /** Chat / push destinations, and how many of the enabled ones failed their last delivery. */
+    destinations: number;
+    destination_failed: number;
     last_at: number | null;
   };
 }
@@ -110,6 +115,27 @@ export interface InboxWithStats extends Inbox {
 /** `send` posts messages into an inbox; `read` lists them (and marks them read) over REST. */
 /** send: header key that posts. read: header key that reads. hook: a key that goes in the URL (`?key=`) for senders that can't set headers; it can only post. */
 export type KeyScope = "send" | "read" | "hook";
+/** One condition on a message's fields. A list of them must all hold ("only when severity is error"). */
+export interface MatchRule { field: string; op: "is" | "is_not" | "contains" | "exists"; value: string }
+
+export type DestinationType = "discord" | "slack" | "telegram" | "ntfy";
+
+/** A place a copy of each new message is pushed to (chat or push notifications). The credentials are never sent to the dashboard. */
+export interface Destination {
+  id: string;
+  inbox_id: string;
+  type: DestinationType;
+  name: string;
+  /** Masked, e.g. "Discord · …4821". */
+  summary: string;
+  enabled: boolean;
+  rules: MatchRule[];
+  last_status: "ok" | "failed" | null;
+  last_error: string | null;
+  last_at: number | null;
+  created_at: number;
+}
+
 /** How a server inbox verifies signed webhooks: none, GitHub-style, or Standard Webhooks. */
 export type SigningScheme = "" | "github" | "standard";
 

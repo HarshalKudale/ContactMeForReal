@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCheck, FlaskConical, Forward, Inbox as InboxIcon, ListChecks, Loader2, Mail, MailOpen, Pause, RefreshCw, Search, ShieldAlert, SlidersHorizontal, Star, Trash2, X } from "lucide-react";
+import { AlertTriangle, BellRing, CheckCheck, FlaskConical, Forward, Inbox as InboxIcon, ListChecks, Loader2, Mail, MailOpen, Pause, RefreshCw, Search, ShieldAlert, SlidersHorizontal, Star, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -171,6 +171,8 @@ function InboxStrip({ inbox }: { inbox: InboxWithStats }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {inbox.status === "paused" && <Badge variant="outline" className="gap-1"><Pause className="size-3" />Paused</Badge>}
       <span className="inline-flex items-center gap-1"><Forward className="size-3" />{fwd ? `Copies emailed to ${inbox.forward_to.length === 1 ? inbox.forward_to[0] : `${inbox.forward_to.length} addresses`}` : "Messages stay here (no email copies)"}</span>
+      {inbox.stats.destinations > 0 && <span className="inline-flex items-center gap-1"><BellRing className="size-3" />Also sent to {inbox.stats.destinations} {inbox.stats.destinations === 1 ? "destination" : "destinations"}</span>}
+      {inbox.stats.destination_failed > 0 && <Link to={`/inboxes/${inbox.id}?tab=forward`} className="inline-flex items-center gap-1 text-destructive hover:underline"><AlertTriangle className="size-3" />{inbox.stats.destination_failed} destination {inbox.stats.destination_failed === 1 ? "is" : "are"} failing</Link>}
       {inbox.stats.forward_failed > 0 && <span className="inline-flex items-center gap-1 text-destructive"><AlertTriangle className="size-3" />{inbox.stats.forward_failed} copy failed</span>}
     </div>
   );

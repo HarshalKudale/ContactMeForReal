@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import type {
-  Analytics, ApiKey, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, ResendDomain, SendingDomain, SessionInfo,
+  Analytics, ApiKey, Destination, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, ResendDomain, SendingDomain, SessionInfo,
 } from "@shared/types";
 
 export class ApiError extends Error {
@@ -37,7 +37,7 @@ export const useInstance = () => q<{ instance: InstanceInfo; version: string }>(
  * window focus, after any change made here, and when the (cheap, indexed) message list notices a new message.
  */
 export const useInboxes = () => q<{ inboxes: InboxWithStats[] }>(["inboxes"], "/inboxes");
-export const useInbox = (id: string) => q<{ inbox: Inbox; keys: ApiKey[] }>(["inbox", id], `/inboxes/${id}`);
+export const useInbox = (id: string) => q<{ inbox: Inbox; keys: ApiKey[]; destinations: Destination[] }>(["inbox", id], `/inboxes/${id}`);
 
 export const useAnalytics = (range: string, inbox?: string) =>
   q<{ analytics: Analytics }>(["analytics", range, inbox ?? "all"], `/analytics?range=${range}${inbox ? `&inbox=${inbox}` : ""}`);

@@ -1,3 +1,4 @@
+import { MatchRulesEditor } from "@/components/match-rules";
 import { useState } from "react";
 import { Clock, ExternalLink, Loader2, MailCheck, MailPlus, RefreshCw, Send, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
@@ -226,6 +227,11 @@ export function EmailCopies({ d, set }: { d: Draft; set: (patch: Partial<Draft>)
                 <h3 className="text-sm font-semibold">From</h3>
                 <SenderSection d={d} set={set} />
                 {provider === "cloudflare" ? <SenderSetupRow domain={d.sender_domain} /> : <ResendDomainNote domain={d.sender_domain} />}
+              </section>
+
+              <section className="space-y-3 rounded-lg border p-4" aria-label="Only when">
+                <h3 className="text-sm font-semibold">Only when</h3>
+                <MatchRulesEditor rules={d.forward_rules} onChange={(forward_rules) => set({ forward_rules })} label="Email a copy only when" />
               </section>
 
               <section className="space-y-3 rounded-lg border p-4" aria-label="To">

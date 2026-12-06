@@ -6,6 +6,8 @@ import { getInboxBySlug } from "../inboxes";
 import { originAllowed, requestOrigin } from "../origins";
 import { PayloadError, parsePayload, readCapped, type Fields } from "../payload";
 import { unseal } from "../secret-box";
+import { matchesRules } from "../match";
+import { noticeFrom, notifyDestinations } from "../destinations";
 import { SIGNED_MAX_BODY_BYTES, signatureHeaderPresent, verifySignature } from "../signing";
 import { applyFilters } from "../filters";
 import { hit } from "../ratelimit";
@@ -288,7 +290,13 @@ ingest.post("/send/:slug", async (c) => {
 
   // 10) Optional email forwarding happens after the response. A failure is recorded on the message (and shown in the
   // dashboard), never turned into an error for the visitor who already got through.
-  if (canForward(inbox)) c.executionCtx.waitUntil(forwardSubmission(env, inbox, stored.id, stored.composed));
+  // Email only for messages that match its rules (none = all). Chat / push destinations each apply their own rules.
+  if (canForward(inbox) && matchesRules(inbox.forward_rules, filtered.fields)) c.executionCtx.waitUntil(forwardSubmission(env, inbox, stored.id, stored.composed));
+  const notice = noticeFrom({
+    inboxName: inbox.name, kind: inbox.kind, subject: stored.composed.subject, fields: filtered.fields, at: Date.now(),
+    url: `${new URL(c.req.url).origin}/mail/inbox/${inbox.id}?m=${stored.id}`,
+  });
+  c.executionCtx.waitUntil(notifyDestinations(env, inbox.id, notice, filtered.fields));
   return success({ id: stored.id });
 });
 

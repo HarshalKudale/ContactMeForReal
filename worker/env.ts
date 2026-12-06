@@ -29,6 +29,8 @@ export interface Env {
   CF_API_BASE?: string;
   /** Only for local development and tests: point the Resend client at a fake. Leave unset in production. */
   RESEND_API_BASE?: string;
+  /** Only for local development and tests: send chat / push notifications to a fake. Leave unset in production. */
+  NOTIFY_API_BASE?: string;
   DEFAULT_RETENTION_DAYS?: string;
 }
 
