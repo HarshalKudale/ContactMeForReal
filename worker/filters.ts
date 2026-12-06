@@ -38,7 +38,7 @@ export function normalizeFilters(input: unknown): Filters {
 }
 
 /**
- * Runs the mapping's filters over a sanitised payload. Pure (no I/O) so it is unit-testable.
+ * Runs the inbox's filters over a sanitised payload. Pure (no I/O) so it is unit-testable.
  * `kind: "validation"` → the submitter can fix it (422 with message).
  * `kind: "spam"`       → the submission is dropped; the message stays generic.
  */

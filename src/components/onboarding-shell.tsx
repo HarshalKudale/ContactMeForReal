@@ -107,7 +107,7 @@ function Brand({ compact }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-3">
       <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm"><Mail className="size-[18px]" /></div>
-      {!compact && <span className="font-semibold">ContactMeForReal</span>}
+      {!compact && <span className="font-semibold">MailLess</span>}
     </div>
   );
 }

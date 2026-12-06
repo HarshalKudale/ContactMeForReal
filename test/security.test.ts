@@ -3,7 +3,7 @@ import { applyFilters, isEmail, normalizeFilters } from "../worker/filters";
 import { normalizeOrigin, originAllowed } from "../worker/origins";
 import { cleanLine, cleanText, parsePayload, PayloadError, stripTags } from "../worker/payload";
 import { composeSubmission, escapeHtml, renderSubject } from "../worker/mail";
-import type { Mapping } from "../shared/types";
+import type { Inbox } from "../shared/types";
 import { DEFAULT_FILTERS } from "../shared/types";
 
 const f = (over: object = {}) => normalizeFilters({ ...DEFAULT_FILTERS, ...over });
@@ -100,18 +100,22 @@ describe("filters", () => {
 });
 
 describe("mail composition", () => {
-  const mapping = { name: "Contact", subject_template: "[{{mapping}}] From {{name}}", reply_to_field: "email" } as Mapping;
+  const inbox = { name: "Contact", subject_template: "[{{mapping}}] From {{name}}", reply_to_field: "email" } as Inbox;
   it("keeps the subject on one line", () => {
     expect(renderSubject("Hi {{name}}", "M", [["name", "Eve\r\nBcc: x@y.z"]])).not.toMatch(/[\r\n]/);
   });
   it("falls back when template placeholders are empty", () => {
     expect(renderSubject("[{{mapping}}] New message from {{name}}", "Site", [])).toBe("[Site] New message from".replace(/\s+from$/, ""));
   });
+  it("fills {{inbox}}, and still {{mapping}} in templates saved before the rename", () => {
+    expect(renderSubject("[{{inbox}}] {{name}}", "Site", [["name", "Ada"]])).toBe("[Site] Ada");
+    expect(renderSubject("[{{mapping}}] {{name}}", "Site", [["name", "Ada"]])).toBe("[Site] Ada");
+  });
   it("escapes values in html and sets reply-to only for valid emails", () => {
-    const ok = composeSubmission(mapping, [["name", "<script>x</script>"], ["email", "a@b.co"]], { recordId: "r", origin: null, country: null, at: 0 });
+    const ok = composeSubmission(inbox, [["name", "<script>x</script>"], ["email", "a@b.co"]], { recordId: "r", origin: null, country: null, at: 0 });
     expect(ok.html).not.toContain("<script>");
     expect(ok.replyTo).toBe("a@b.co");
-    const bad = composeSubmission(mapping, [["email", "a@b.co\nBcc: x@y.z"]], { recordId: "r", origin: null, country: null, at: 0 });
+    const bad = composeSubmission(inbox, [["email", "a@b.co\nBcc: x@y.z"]], { recordId: "r", origin: null, country: null, at: 0 });
     expect(bad.replyTo).toBeNull();
   });
 });

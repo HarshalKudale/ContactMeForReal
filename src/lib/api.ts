@@ -1,6 +1,6 @@
-import { useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import type {
-  Analytics, ApiKey, DestinationAddress, InstanceInfo, Mapping, MappingWithStats, MessageRecord, SendingDomain, SessionInfo,
+  Analytics, ApiKey, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, SendingDomain, SessionInfo,
 } from "@shared/types";
 
 export class ApiError extends Error {
@@ -32,23 +32,43 @@ export const useSession = () =>
   useQuery<SessionInfo>({ queryKey: ["session"], queryFn: () => api<SessionInfo>("/session"), retry: false, staleTime: 30_000 });
 
 export const useInstance = () => q<{ instance: InstanceInfo; version: string }>(["instance"], "/instance");
-export const useMappings = () => q<{ mappings: MappingWithStats[] }>(["mappings"], "/mappings");
-export const useMapping = (id: string) => q<{ mapping: Mapping; keys: ApiKey[] }>(["mapping", id], `/mappings/${id}`);
+/**
+ * Counts per inbox. Not polled: this is a GROUP BY over every message, and D1's free tier bills rows read. It refreshes on
+ * window focus, after any change made here, and when the (cheap, indexed) message list notices a new message.
+ */
+export const useInboxes = () => q<{ inboxes: InboxWithStats[] }>(["inboxes"], "/inboxes");
+export const useInbox = (id: string) => q<{ inbox: Inbox; keys: ApiKey[] }>(["inbox", id], `/inboxes/${id}`);
 
-export const useAnalytics = (range: string, mapping?: string) =>
-  q<{ analytics: Analytics }>(["analytics", range, mapping ?? "all"], `/analytics?range=${range}${mapping ? `&mapping=${mapping}` : ""}`, {
-    refetchInterval: 30_000,
+export const useAnalytics = (range: string, inbox?: string) =>
+  q<{ analytics: Analytics }>(["analytics", range, inbox ?? "all"], `/analytics?range=${range}${inbox ? `&inbox=${inbox}` : ""}`);
+
+export type Folder = "inbox" | "starred" | "spam";
+export interface MessageFilters { inbox?: string; folder?: Folder; unread?: boolean; search?: string }
+export interface MessagePage { messages: MessageRecord[]; next_before: number | null }
+/** The message list, newest first, loading older pages on demand. Re-checks every 20 s so new mail shows up. */
+export function useMessages(f: MessageFilters) {
+  return useInfiniteQuery<MessagePage, ApiError>({
+    queryKey: ["messages", f],
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams({ limit: "30" });
+      if (f.inbox) p.set("inbox", f.inbox);
+      if (f.folder) p.set("folder", f.folder);
+      if (f.unread) p.set("unread", "1");
+      if (f.search) p.set("search", f.search);
+      if (pageParam) p.set("before", String(pageParam));
+      return api<MessagePage>(`/messages?${p}`);
+    },
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    refetchInterval: 20_000,
+    placeholderData: (prev) => prev,
   });
-
-export interface MessageFilters { mapping?: string; status?: string; search?: string }
-export function useMessages(f: MessageFilters, before?: number) {
-  const p = new URLSearchParams({ limit: "25" });
-  if (f.mapping) p.set("mapping", f.mapping);
-  if (f.status) p.set("status", f.status);
-  if (f.search) p.set("search", f.search);
-  if (before) p.set("before", String(before));
-  return q<{ messages: MessageRecord[]; next_before: number | null }>(["messages", f, before], `/messages?${p}`, { placeholderData: (prev) => prev });
 }
+export const useMessage = (id: string | null) =>
+  useQuery<{ message: MessageRecord }>({ queryKey: ["message", id], queryFn: () => api(`/messages/${id}`), enabled: !!id, retry: false });
+
+/** Everything that depends on what's in the mailbox. */
+export const MAIL_KEYS: unknown[][] = [["messages"], ["message"], ["inboxes"], ["analytics"]];
 
 export const useDestinations = () =>
   q<{ configured: boolean; addresses: DestinationAddress[] }>(["destinations"], "/cloudflare/destinations", { retry: false });

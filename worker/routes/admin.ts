@@ -1,28 +1,32 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
-import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord } from "../../shared/types";
+import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord, WorkersPlanSetting } from "../../shared/types";
 import { VERSION } from "../env";
 import {
   authState, changePassword, checkPassword, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
 } from "../auth";
 import { hashPassword, validateNewPassword } from "../password";
-import { hashVisitor, randomToken, safeEqual, sha256Hex, uuid } from "../crypto";
+import { hashVisitor, randomToken, sha256Hex, uuid } from "../crypto";
 import { hit } from "../ratelimit";
 import {
   ValidationError,
-  getMappingById,
-  listMappingsWithStats,
-  parseMappingInput,
-  publicMapping,
+  getInboxById,
+  listInboxesWithStats,
+  parseInboxInput,
+  publicInbox,
   rowToKey,
-} from "../mappings";
+  type InboxInput,
+  type InternalInbox,
+} from "../inboxes";
 import { isEmail } from "../filters";
-import { sendVerificationCode } from "../mail";
+import { composeSubmission } from "../mail";
 import { maybeRunMaintenance } from "../maintenance";
-import { getDefaultRetention, setDefaultRetention } from "../settings";
+import { getDefaultRetention, setDefaultRetention, setWorkersPlanSetting } from "../settings";
+import { forwardingPlan } from "../plan";
+import { forwardingProblem } from "../forwarding";
 import * as cfApi from "../cf-api";
 import { CfApiError } from "../cf-api";
-import { deliverSubmission } from "../pipeline";
+import { canForward, deliverSubmission, forwardSubmission } from "../pipeline";
 
 export const admin = new Hono<{ Bindings: Env }>();
 
@@ -128,7 +132,8 @@ admin.get("/instance", async (c) => {
     base_url: new URL(c.req.url).origin,
     default_retention_days: await getDefaultRetention(env),
     cloudflare: { token_configured: source !== null, token_unreadable: await cfApi.tokenUnreadable(env), token_source: source, account_id: account?.id ?? null, account_name: account?.name ?? null },
-    mappings: count?.n ?? 0,
+    forwarding: await forwardingPlan(env),
+    inboxes: count?.n ?? 0,
   };
   return c.json({ ok: true, instance: info, version: VERSION });
 });
@@ -136,12 +141,20 @@ admin.get("/instance", async (c) => {
 // ---- instance settings ---------------------------------------------------------------------
 
 admin.put("/settings", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { default_retention_days?: unknown } | null;
-  const days = body?.default_retention_days;
-  if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3650) {
-    return err(c, 400, "invalid_retention", "Retention must be a whole number of days between 0 (keep forever) and 3650", "default_retention_days");
+  const body = (await c.req.json().catch(() => null)) as { default_retention_days?: unknown; workers_plan?: unknown } | null;
+  if (body?.default_retention_days === undefined && body?.workers_plan === undefined) return err(c, 400, "nothing_to_save", "Nothing to save.");
+  if (body.default_retention_days !== undefined) {
+    const days = body.default_retention_days;
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3650) {
+      return err(c, 400, "invalid_retention", "Retention must be a whole number of days between 0 (keep forever) and 3650", "default_retention_days");
+    }
+    await setDefaultRetention(c.env, days);
   }
-  await setDefaultRetention(c.env, days);
+  if (body.workers_plan !== undefined) {
+    const plan = body.workers_plan;
+    if (plan !== "auto" && plan !== "free" && plan !== "paid") return err(c, 400, "invalid_plan", "The plan must be auto, free or paid.", "workers_plan");
+    await setWorkersPlanSetting(c.env, plan as WorkersPlanSetting);
+  }
   return c.json({ ok: true });
 });
 
@@ -161,8 +174,11 @@ admin.get("/cloudflare/destinations", async (c) => {
   if (!(await cfApi.tokenConfigured(c.env))) return c.json({ ok: true, configured: false, addresses: [] });
   try {
     const list = await cfApi.listDestinations(c.env);
-    const used = (await c.env.DB.prepare("SELECT receiver_email, name FROM mappings").all<{ receiver_email: string; name: string }>()).results;
-    const addresses: DestinationAddress[] = list.map((a) => ({ ...a, used_by: used.filter((u) => u.receiver_email === a.email).map((u) => u.name) }));
+    const used = (await c.env.DB.prepare("SELECT forward_to, forward_enabled, name FROM mappings").all<{ forward_to: string; forward_enabled: number; name: string }>()).results;
+    const forwardsTo = (u: { forward_to: string }, email: string) => {
+      try { return (JSON.parse(u.forward_to) as string[]).includes(email); } catch { return false; }
+    };
+    const addresses: DestinationAddress[] = list.map((a) => ({ ...a, used_by: used.filter((u) => u.forward_enabled && forwardsTo(u, a.email)).map((u) => u.name) }));
     return c.json({ ok: true, configured: true, addresses });
   } catch (e) {
     return cfError(c, e);
@@ -278,147 +294,95 @@ admin.post("/cloudflare/refresh", async (c) => {
   return c.json({ ok: true });
 });
 
-// ---- email tests (delivery-target confirmation) --------------------------------------------
 
-admin.post("/tests", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { sender_email?: unknown; receiver_email?: unknown } | null;
-  const sender = typeof body?.sender_email === "string" ? body.sender_email.trim().toLowerCase() : "";
-  const receiver = typeof body?.receiver_email === "string" ? body.receiver_email.trim().toLowerCase() : "";
-  if (!isEmail(sender)) return err(c, 400, "invalid_email", "Sender is not a valid email address", "sender_email");
-  if (!isEmail(receiver)) return err(c, 400, "invalid_email", "Receiver is not a valid email address", "receiver_email");
-  const sent = await hit(c.env, "tests", 3600);
-  if (sent.count > 30) return err(c, 429, "too_many_tests", "Too many test emails this hour. Try again later.");
+// ---- forwarding rules ----------------------------------------------------------------------
 
-  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
-  const id = uuid();
+async function checkForwarding(c: Context<{ Bindings: Env }>, input: InboxInput, existing?: InternalInbox): Promise<Response | null> {
   try {
-    await sendVerificationCode(c.env, { from: sender, to: receiver, code });
+    const p = await forwardingProblem(c.env, input, existing);
+    if (!p) return null;
+    return c.json({ ok: false, error: { code: p.code, message: p.message, field: p.field }, missing: p.missing }, 400);
   } catch (e) {
-    const x = e as { code?: string; message?: string };
-    return c.json({ ok: false, error: { code: x.code ?? "send_failed", message: x.message ?? "Could not send the test email" } }, 502);
+    return cfError(c, e);
   }
-  await c.env.DB.prepare(
-    "INSERT INTO email_tests (id, sender_email, receiver_email, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(id, sender, receiver, await sha256Hex(`${id}:${code}`), Date.now() + 15 * 60_000, Date.now())
-    .run();
-  return c.json({ ok: true, test_id: id, expires_at: Date.now() + 15 * 60_000 });
-});
-
-admin.post("/tests/:id/confirm", async (c) => {
-  const id = c.req.param("id");
-  const body = (await c.req.json().catch(() => null)) as { code?: unknown } | null;
-  const code = typeof body?.code === "string" ? body.code.replace(/\s+/g, "") : "";
-  const t = await c.env.DB.prepare("SELECT * FROM email_tests WHERE id = ?").bind(id).first<{
-    code_hash: string;
-    attempts: number;
-    expires_at: number;
-    confirmed_at: number | null;
-  }>();
-  if (!t) return err(c, 404, "not_found", "Unknown test");
-  if (t.expires_at < Date.now()) return err(c, 410, "expired", "That code expired. Send a new test email.");
-  if (t.attempts >= 5) return err(c, 429, "too_many_attempts", "Too many wrong codes. Send a new test email.");
-  if (t.confirmed_at) return c.json({ ok: true });
-  const ok = /^\d{6}$/.test(code) && (await safeEqual(await sha256Hex(`${id}:${code}`), t.code_hash));
-  if (!ok) {
-    await c.env.DB.prepare("UPDATE email_tests SET attempts = attempts + 1 WHERE id = ?").bind(id).run();
-    return err(c, 400, "wrong_code", "That code doesn't match. Check the email and try again.");
-  }
-  await c.env.DB.prepare("UPDATE email_tests SET confirmed_at = ? WHERE id = ?").bind(Date.now(), id).run();
-  return c.json({ ok: true });
-});
-
-/** A confirmed, unused test for exactly this sender+receiver pair. Marks it consumed. */
-async function consumeTest(env: Env, testId: unknown, sender: string, receiver: string): Promise<boolean> {
-  if (typeof testId !== "string") return false;
-  const res = await env.DB.prepare(
-    "UPDATE email_tests SET consumed_at = ? WHERE id = ? AND sender_email = ? AND receiver_email = ? AND confirmed_at IS NOT NULL AND consumed_at IS NULL AND confirmed_at > ?",
-  )
-    .bind(Date.now(), testId, sender, receiver, Date.now() - 60 * 60_000)
-    .run();
-  return (res.meta.changes ?? 0) > 0;
 }
 
-// ---- mappings ------------------------------------------------------------------------------
+// ---- inboxes -------------------------------------------------------------------------------
 
-admin.get("/mappings", async (c) => {
-  const mappings = await listMappingsWithStats(c.env, Date.now() - 30 * DAY);
-  return c.json({ ok: true, mappings });
+admin.get("/inboxes", async (c) => {
+  return c.json({ ok: true, inboxes: await listInboxesWithStats(c.env) });
 });
 
-admin.post("/mappings", async (c) => {
+admin.post("/inboxes", async (c) => {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   let input;
   try {
-    input = parseMappingInput(body);
+    input = parseInboxInput(body);
   } catch (e) {
     if (e instanceof ValidationError) return err(c, 400, "validation", e.message, e.field);
     throw e;
   }
-  if (!(await consumeTest(c.env, body?.test_id, input.sender_email, input.receiver_email))) {
-    return err(c, 400, "unconfirmed", "Send a test email to the receiver and enter the confirmation code before saving.");
-  }
+  const blocked = await checkForwarding(c, input);
+  if (blocked) return blocked;
   const id = uuid();
   const now = Date.now();
+  // receiver_email / sender_domain / verified_at are legacy NOT NULL columns of the `mappings` table; see schema.ts.
   await c.env.DB.prepare(
     `INSERT INTO mappings (id, slug, name, description, status, mode, sender_email, sender_name, sender_domain, receiver_email, subject_template,
-       reply_to_field, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window, daily_limit, retention_days,
-       verified_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       reply_to_field, forward_enabled, forward_to, allowed_origins, honeypot_field, turnstile_secret, filters, rate_limit_max, rate_limit_window,
+       daily_limit, retention_days, verified_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id, input.slug, input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name,
-      input.sender_email.split("@")[1], input.receiver_email, input.subject_template, input.reply_to_field,
-      JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "", JSON.stringify(input.filters),
-      input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days, now, now, now,
+      input.sender_email.split("@")[1] ?? "", input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0,
+      JSON.stringify(input.forward_to), JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? "",
+      JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days, now, now,
     )
     .run();
   let api_key: string | null = null;
   if (input.mode === "server") api_key = await createKey(c.env, id, "Default key");
-  const mapping = (await getMappingById(c.env, id))!;
-  return c.json({ ok: true, mapping: publicMapping(mapping), api_key }, 201);
+  const inbox = (await getInboxById(c.env, id))!;
+  return c.json({ ok: true, inbox: publicInbox(inbox), api_key }, 201);
 });
 
-admin.get("/mappings/:id", async (c) => {
-  const m = await getMappingById(c.env, c.req.param("id"));
-  if (!m) return err(c, 404, "not_found", "Mapping not found");
+admin.get("/inboxes/:id", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  if (!m) return err(c, 404, "not_found", "Inbox not found");
   const keys = (await c.env.DB.prepare("SELECT * FROM api_keys WHERE mapping_id = ? ORDER BY created_at DESC").bind(m.id).all()).results.map(rowToKey);
-  return c.json({ ok: true, mapping: publicMapping(m), keys });
+  return c.json({ ok: true, inbox: publicInbox(m), keys });
 });
 
-admin.patch("/mappings/:id", async (c) => {
-  const existing = await getMappingById(c.env, c.req.param("id"));
-  if (!existing) return err(c, 404, "not_found", "Mapping not found");
+admin.patch("/inboxes/:id", async (c) => {
+  const existing = await getInboxById(c.env, c.req.param("id"));
+  if (!existing) return err(c, 404, "not_found", "Inbox not found");
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   let input;
   try {
-    input = parseMappingInput(body, existing);
+    input = parseInboxInput(body, existing);
   } catch (e) {
     if (e instanceof ValidationError) return err(c, 400, "validation", e.message, e.field);
     throw e;
   }
-  const targetChanged = input.sender_email !== existing.sender_email || input.receiver_email !== existing.receiver_email;
-  if (targetChanged && !(await consumeTest(c.env, body?.test_id, input.sender_email, input.receiver_email))) {
-    return err(c, 400, "unconfirmed", "Changing the sender or receiver requires a confirmed test email for the new addresses.");
-  }
-  const now = Date.now();
+  const blocked = await checkForwarding(c, input, existing);
+  if (blocked) return blocked;
   await c.env.DB.prepare(
-    `UPDATE mappings SET slug=?, name=?, description=?, status=?, mode=?, sender_email=?, sender_name=?, sender_domain=?, receiver_email=?,
-       subject_template=?, reply_to_field=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
-       rate_limit_window=?, daily_limit=?, retention_days=?, verified_at=?, updated_at=? WHERE id=?`,
+    `UPDATE mappings SET name=?, description=?, status=?, mode=?, sender_email=?, sender_name=?, sender_domain=?, subject_template=?,
+       reply_to_field=?, forward_enabled=?, forward_to=?, allowed_origins=?, honeypot_field=?, turnstile_secret=?, filters=?, rate_limit_max=?,
+       rate_limit_window=?, daily_limit=?, retention_days=?, updated_at=? WHERE id=?`,
   )
     .bind(
-      input.slug, input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name,
-      input.sender_email.split("@")[1], input.receiver_email, input.subject_template, input.reply_to_field,
+      input.name, input.description, input.status, input.mode, input.sender_email, input.sender_name, input.sender_email.split("@")[1] ?? "",
+      input.subject_template, input.reply_to_field, input.forward_enabled ? 1 : 0, JSON.stringify(input.forward_to),
       JSON.stringify(input.allowed_origins), input.honeypot_field, input.turnstile_secret ?? existing._turnstile_secret,
       JSON.stringify(input.filters), input.rate_limit_max, input.rate_limit_window, input.daily_limit, input.retention_days,
-      targetChanged ? now : existing.verified_at, now, existing.id,
+      Date.now(), existing.id,
     )
     .run();
-  return c.json({ ok: true, mapping: publicMapping((await getMappingById(c.env, existing.id))!) });
+  return c.json({ ok: true, inbox: publicInbox((await getInboxById(c.env, existing.id))!) });
 });
 
-admin.delete("/mappings/:id", async (c) => {
+admin.delete("/inboxes/:id", async (c) => {
   const id = c.req.param("id");
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM messages WHERE mapping_id = ?").bind(id),
@@ -428,43 +392,46 @@ admin.delete("/mappings/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Runs a sample submission through the full pipeline (delivery + record, flagged as test). */
-admin.post("/mappings/:id/send-test", async (c) => {
-  const m = await getMappingById(c.env, c.req.param("id"));
-  if (!m) return err(c, 404, "not_found", "Mapping not found");
+/** Puts a sample message in the inbox and, if the inbox forwards, emails it too (the answer says how that went). */
+admin.post("/inboxes/:id/send-test", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  if (!m) return err(c, 404, "not_found", "Inbox not found");
   const fields: [string, string][] = [
     ["name", "Test Visitor"],
     [m.reply_to_field || "email", "visitor@example.com"],
-    ["message", "This is a test submission sent from the dashboard. If you can read this, the mapping works end to end."],
+    ["message", "This is a test message sent from the dashboard. If you can read this, the inbox works end to end."],
   ];
   const out = await deliverSubmission(c.env, m, fields, {
-    visitorHash: null, country: null, origin: new URL(c.req.url).origin, userAgent: "ContactMeForReal dashboard", authVia: "dashboard", isTest: true, startedAt: Date.now(),
+    visitorHash: null, country: null, origin: new URL(c.req.url).origin, userAgent: "MailLess dashboard", authVia: "dashboard", isTest: true, startedAt: Date.now(),
   });
-  return c.json({ ok: out.status === "sent", record_id: out.recordId, status: out.status, error: out.error }, out.status === "sent" ? 200 : 502);
+  if (out.forward?.status === "failed") {
+    return c.json({ ok: false, record_id: out.recordId, error: { code: out.forward.error?.code ?? "forward_failed", message: out.forward.error?.message ?? "The message was stored but couldn't be forwarded." } }, 502);
+  }
+  return c.json({ ok: true, record_id: out.recordId, forwarded: out.forward?.status === "sent" });
 });
 
 // ---- API keys ------------------------------------------------------------------------------
 
-async function createKey(env: Env, mappingId: string, name: string): Promise<string> {
+async function createKey(env: Env, inboxId: string, name: string): Promise<string> {
   const key = `cmfr_${randomToken(32)}`;
   await env.DB.prepare("INSERT INTO api_keys (id, mapping_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(uuid(), mappingId, name.slice(0, 60), key.slice(0, 11), await sha256Hex(key), Date.now())
+    .bind(uuid(), inboxId, name.slice(0, 60), key.slice(0, 11), await sha256Hex(key), Date.now())
     .run();
   return key;
 }
 
-admin.post("/mappings/:id/keys", async (c) => {
-  const m = await getMappingById(c.env, c.req.param("id"));
-  if (!m) return err(c, 404, "not_found", "Mapping not found");
+admin.post("/inboxes/:id/keys", async (c) => {
+  const m = await getInboxById(c.env, c.req.param("id"));
+  if (!m) return err(c, 404, "not_found", "Inbox not found");
   const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
   const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim() : "API key";
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE mapping_id = ? AND revoked_at IS NULL").bind(m.id).first<{ n: number }>();
-  if ((count?.n ?? 0) >= 10) return err(c, 400, "too_many_keys", "Revoke an unused key first (max 10 active keys per mapping).");
+  if ((count?.n ?? 0) >= 10) return err(c, 400, "too_many_keys", "Revoke an unused key first (max 10 active keys per inbox).");
   const key = await createKey(c.env, m.id, name);
   return c.json({ ok: true, api_key: key }, 201);
 });
 
-admin.delete("/mappings/:id/keys/:keyId", async (c) => {
+admin.delete("/inboxes/:id/keys/:keyId", async (c) => {
   await c.env.DB.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND mapping_id = ? AND revoked_at IS NULL")
     .bind(Date.now(), c.req.param("keyId"), c.req.param("id"))
     .run();
@@ -474,30 +441,35 @@ admin.delete("/mappings/:id/keys/:keyId", async (c) => {
 // ---- messages ------------------------------------------------------------------------------
 
 interface MessageRow {
-  id: string; mapping_id: string; status: MessageRecord["status"]; is_test: number; error_code: string | null; error_message: string | null;
-  sender_email: string; receiver_email: string; subject: string; reply_to: string | null; payload: string; email_id: string | null;
-  visitor_hash: string | null; country: string | null; origin: string | null; user_agent: string | null; auth_via: string | null;
-  duration_ms: number | null; created_at: number; mapping_name?: string; mapping_slug?: string;
+  id: string; inbox_id: string; status: MessageRecord["status"]; is_test: number; read_at: number | null; starred: number;
+  error_code: string | null; error_message: string | null; subject: string; reply_to: string | null; payload: string;
+  forward_status: MessageRecord["forward_status"]; forward_to: string; forward_error_code: string | null; forward_error_message: string | null;
+  email_id: string | null; visitor_hash: string | null; country: string | null; origin: string | null; user_agent: string | null;
+  auth_via: string | null; duration_ms: number | null; created_at: number; inbox_name?: string; inbox_slug?: string;
 }
 
-function rowToMessage(r: MessageRow, withPayload = true): MessageRecord {
-  let payload: [string, string][] = [];
-  if (withPayload) {
-    try {
-      payload = JSON.parse(r.payload);
-    } catch {
-      /* keep empty */
-    }
-  }
-  return { ...r, is_test: !!r.is_test, payload };
+const MESSAGE_COLUMNS =
+  "m.id, m.mapping_id AS inbox_id, m.status, m.is_test, m.read_at, m.starred, m.error_code, m.error_message, m.subject, m.reply_to, m.payload, " +
+  "m.forward_status, m.forward_to, m.forward_error_code, m.forward_error_message, m.email_id, m.visitor_hash, m.country, m.origin, m.user_agent, " +
+  "m.auth_via, m.duration_ms, m.created_at, mp.name AS inbox_name, mp.slug AS inbox_slug";
+const MESSAGE_FROM = "FROM messages m JOIN mappings mp ON mp.id = m.mapping_id";
+
+function rowToMessage(r: MessageRow): MessageRecord {
+  const parse = <T>(s: string, fallback: T): T => { try { return JSON.parse(s) as T; } catch { return fallback; } };
+  const { read_at, ...rest } = r;
+  return { ...rest, is_test: !!r.is_test, read: read_at !== null, starred: !!r.starred, payload: parse<[string, string][]>(r.payload, []), forward_to: parse<string[]>(r.forward_to, []) };
 }
 
+/** Folders: `inbox` (accepted messages, default), `starred`, `spam` (filtered + honeypot). Optionally limited to one inbox. */
 admin.get("/messages", async (c) => {
   const q = c.req.query();
   const where: string[] = [];
   const args: unknown[] = [];
-  if (q.mapping) { where.push("m.mapping_id = ?"); args.push(q.mapping); }
-  if (q.status && ["sent", "failed", "filtered", "honeypot"].includes(q.status)) { where.push("m.status = ?"); args.push(q.status); }
+  const folder = q.folder ?? "inbox";
+  if (folder === "spam") where.push("m.status <> 'received'");
+  else { where.push("m.status = 'received'"); if (folder === "starred") where.push("m.starred = 1"); }
+  if (q.inbox) { where.push("m.mapping_id = ?"); args.push(q.inbox); }
+  if (q.unread === "1") where.push("m.read_at IS NULL");
   if (q.search) {
     where.push("(m.payload LIKE ? ESCAPE '\\' OR m.subject LIKE ? ESCAPE '\\')");
     const like = `%${q.search.replace(/[\\%_]/g, (x) => "\\" + x)}%`;
@@ -505,20 +477,48 @@ admin.get("/messages", async (c) => {
   }
   if (q.before) { where.push("m.created_at < ?"); args.push(Number(q.before)); }
   const limit = Math.min(100, Math.max(1, Number(q.limit ?? 25) || 25));
-  const sql = `SELECT m.*, mp.name AS mapping_name, mp.slug AS mapping_slug FROM messages m JOIN mappings mp ON mp.id = m.mapping_id
-    ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY m.created_at DESC LIMIT ?`;
+  const sql = `SELECT ${MESSAGE_COLUMNS} ${MESSAGE_FROM} WHERE ${where.join(" AND ")} ORDER BY m.created_at DESC LIMIT ?`;
   const rows = (await c.env.DB.prepare(sql).bind(...args, limit + 1).all<MessageRow>()).results;
   const hasMore = rows.length > limit;
-  const page = rows.slice(0, limit).map((r) => rowToMessage(r));
+  const page = rows.slice(0, limit).map(rowToMessage);
   return c.json({ ok: true, messages: page, next_before: hasMore ? page[page.length - 1].created_at : null });
 });
 
 admin.get("/messages/:id", async (c) => {
-  const r = await c.env.DB.prepare(
-    "SELECT m.*, mp.name AS mapping_name, mp.slug AS mapping_slug FROM messages m JOIN mappings mp ON mp.id = m.mapping_id WHERE m.id = ?",
-  ).bind(c.req.param("id")).first<MessageRow>();
+  const r = await c.env.DB.prepare(`SELECT ${MESSAGE_COLUMNS} ${MESSAGE_FROM} WHERE m.id = ?`).bind(c.req.param("id")).first<MessageRow>();
   if (!r) return err(c, 404, "not_found", "Message not found");
   return c.json({ ok: true, message: rowToMessage(r) });
+});
+
+/** Mark read/unread or star/unstar. */
+admin.patch("/messages/:id", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { read?: unknown; starred?: unknown } | null;
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (body?.read !== undefined) {
+    if (typeof body.read !== "boolean") return err(c, 400, "validation", "read must be true or false", "read");
+    sets.push(body.read ? "read_at = COALESCE(read_at, ?)" : "read_at = NULL");
+    if (body.read) args.push(Date.now());
+  }
+  if (body?.starred !== undefined) {
+    if (typeof body.starred !== "boolean") return err(c, 400, "validation", "starred must be true or false", "starred");
+    sets.push("starred = ?");
+    args.push(body.starred ? 1 : 0);
+  }
+  if (sets.length === 0) return err(c, 400, "nothing_to_save", "Nothing to change.");
+  const res = await c.env.DB.prepare(`UPDATE messages SET ${sets.join(", ")} WHERE id = ?`).bind(...args, c.req.param("id")).run();
+  if (!res.meta.changes) return err(c, 404, "not_found", "Message not found");
+  return c.json({ ok: true });
+});
+
+/** "Mark all as read", for everything or for one inbox. */
+admin.post("/messages/read-all", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { inbox?: unknown } | null;
+  const inbox = typeof body?.inbox === "string" && body.inbox ? body.inbox : null;
+  await c.env.DB.prepare(`UPDATE messages SET read_at = ? WHERE read_at IS NULL AND status = 'received'${inbox ? " AND mapping_id = ?" : ""}`)
+    .bind(...[Date.now(), ...(inbox ? [inbox] : [])])
+    .run();
+  return c.json({ ok: true });
 });
 
 admin.delete("/messages/:id", async (c) => {
@@ -526,52 +526,54 @@ admin.delete("/messages/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Re-delivers a stored submission (typically after fixing a failed delivery). */
-admin.post("/messages/:id/resend", async (c) => {
-  const r = await c.env.DB.prepare("SELECT * FROM messages WHERE id = ?").bind(c.req.param("id")).first<MessageRow>();
+/** Emails a stored message to the inbox's forwarding addresses (again, or for the first time, e.g. after fixing a failed forward). */
+admin.post("/messages/:id/forward", async (c) => {
+  const r = await c.env.DB.prepare(`SELECT ${MESSAGE_COLUMNS} ${MESSAGE_FROM} WHERE m.id = ?`).bind(c.req.param("id")).first<MessageRow>();
   if (!r) return err(c, 404, "not_found", "Message not found");
-  if (r.status === "honeypot") return err(c, 400, "not_resendable", "Honeypot submissions are not resent");
-  const m = await getMappingById(c.env, r.mapping_id);
-  if (!m) return err(c, 404, "not_found", "Mapping not found");
-  const fields = (JSON.parse(r.payload) as [string, string][]).filter(([k]) => k);
-  const out = await deliverSubmission(c.env, m, fields, {
-    visitorHash: r.visitor_hash, country: r.country, origin: r.origin, userAgent: r.user_agent, authVia: "dashboard", isTest: !!r.is_test, startedAt: Date.now(),
-  });
-  return c.json({ ok: out.status === "sent", record_id: out.recordId, status: out.status, error: out.error }, out.status === "sent" ? 200 : 502);
+  if (r.status !== "received") return err(c, 400, "not_forwardable", "Only messages in the inbox can be forwarded, not spam.");
+  const inbox = await getInboxById(c.env, r.inbox_id);
+  if (!inbox) return err(c, 404, "not_found", "Inbox not found");
+  if (!canForward(inbox)) return err(c, 400, "forwarding_off", "Email copies aren't set up for this inbox. Turn them on in the inbox's Email copies tab.");
+  const message = rowToMessage(r);
+  const fields = message.payload.filter(([k]) => k);
+  const composed = composeSubmission(inbox, fields, { recordId: message.id, origin: message.origin, country: message.country, at: message.created_at, isTest: message.is_test });
+  const out = await forwardSubmission(c.env, inbox, message.id, composed);
+  if (out.status === "failed") return c.json({ ok: false, error: { code: out.error?.code ?? "forward_failed", message: out.error?.message ?? "Couldn't forward the message." } }, 502);
+  return c.json({ ok: true, forward_to: out.to });
 });
 
 // ---- analytics -----------------------------------------------------------------------------
 
 admin.get("/analytics", async (c) => {
   const range = c.req.query("range") ?? "7d";
-  const mappingId = c.req.query("mapping") || null;
+  const inboxId = c.req.query("inbox") || null;
   const spans: Record<string, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 };
   const days = spans[range] ?? 7;
   const granularity: "hour" | "day" = days === 1 ? "hour" : "day";
   const since = Date.now() - days * DAY;
-  const mw = mappingId ? " AND mapping_id = ?" : "";
-  const mArgs = mappingId ? [mappingId] : [];
+  const mw = inboxId ? " AND mapping_id = ?" : "";
+  const mArgs = inboxId ? [inboxId] : [];
 
   const fmt = granularity === "hour" ? "%Y-%m-%dT%H:00" : "%Y-%m-%d";
-  const [seriesRows, byMapping, totals, origins, countries, errors] = await Promise.all([
+  const [seriesRows, byInbox, totals, origins, countries, errors] = await Promise.all([
     c.env.DB.prepare(`SELECT strftime('${fmt}', created_at/1000, 'unixepoch') AS bucket, status, COUNT(*) AS n FROM messages WHERE created_at >= ?${mw} GROUP BY bucket, status`)
       .bind(since, ...mArgs).all<{ bucket: string; status: string; n: number }>(),
     c.env.DB.prepare(
-      `SELECT mp.id AS mapping_id, mp.name, mp.slug,
-         SUM(m.status='sent') AS sent, SUM(m.status='failed') AS failed, SUM(m.status='filtered') AS filtered, SUM(m.status='honeypot') AS honeypot
+      `SELECT mp.id AS inbox_id, mp.name, mp.slug,
+         SUM(m.status='received') AS received, SUM(m.status='filtered') AS filtered, SUM(m.status='honeypot') AS honeypot
        FROM mappings mp LEFT JOIN messages m ON m.mapping_id = mp.id AND m.created_at >= ?
-       ${mappingId ? "WHERE mp.id = ?" : ""} GROUP BY mp.id ORDER BY (COUNT(m.id)) DESC LIMIT 50`,
-    ).bind(since, ...mArgs).all<Analytics["by_mapping"][number]>(),
+       ${inboxId ? "WHERE mp.id = ?" : ""} GROUP BY mp.id ORDER BY (COUNT(m.id)) DESC LIMIT 50`,
+    ).bind(since, ...mArgs).all<Analytics["by_inbox"][number]>(),
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS total, SUM(status='sent') AS sent, SUM(status='failed') AS failed, SUM(status='filtered') AS filtered,
-         SUM(status='honeypot') AS honeypot, AVG(CASE WHEN status IN ('sent','failed') THEN duration_ms END) AS avg_duration_ms
+      `SELECT COUNT(*) AS total, SUM(status='received') AS received, SUM(status='filtered') AS filtered, SUM(status='honeypot') AS honeypot,
+         SUM(forward_status='sent') AS forwarded, SUM(forward_status='failed') AS forward_failed
        FROM messages WHERE created_at >= ?${mw}`,
     ).bind(since, ...mArgs).first<Analytics["totals"]>(),
     c.env.DB.prepare(`SELECT origin, COUNT(*) AS count FROM messages WHERE created_at >= ? AND origin IS NOT NULL${mw} GROUP BY origin ORDER BY count DESC LIMIT 8`)
       .bind(since, ...mArgs).all<{ origin: string; count: number }>(),
     c.env.DB.prepare(`SELECT country, COUNT(*) AS count FROM messages WHERE created_at >= ? AND country IS NOT NULL${mw} GROUP BY country ORDER BY count DESC LIMIT 8`)
       .bind(since, ...mArgs).all<{ country: string; count: number }>(),
-    c.env.DB.prepare(`SELECT error_code AS code, COUNT(*) AS count FROM messages WHERE created_at >= ? AND error_code IS NOT NULL${mw} GROUP BY error_code ORDER BY count DESC LIMIT 8`)
+    c.env.DB.prepare(`SELECT COALESCE(error_code, forward_error_code) AS code, COUNT(*) AS count FROM messages WHERE created_at >= ? AND COALESCE(error_code, forward_error_code) IS NOT NULL${mw} GROUP BY code ORDER BY count DESC LIMIT 8`)
       .bind(since, ...mArgs).all<{ code: string; count: number }>(),
   ]);
 
@@ -583,24 +585,23 @@ admin.get("/analytics", async (c) => {
   for (let i = buckets; i >= 0; i--) {
     const d = new Date(end.getTime() - i * step);
     const key = granularity === "hour" ? d.toISOString().slice(0, 13) + ":00" : d.toISOString().slice(0, 10);
-    map.set(key, { bucket: key, sent: 0, failed: 0, filtered: 0, honeypot: 0 });
+    map.set(key, { bucket: key, received: 0, filtered: 0, honeypot: 0 });
   }
   for (const r of seriesRows.results) {
-    const p = map.get(r.bucket) ?? { bucket: r.bucket, sent: 0, failed: 0, filtered: 0, honeypot: 0 };
+    const p = map.get(r.bucket) ?? { bucket: r.bucket, received: 0, filtered: 0, honeypot: 0 };
     (p as unknown as Record<string, number>)[r.status] = r.n;
     map.set(r.bucket, p);
   }
-  const t = totals ?? { total: 0, sent: 0, failed: 0, filtered: 0, honeypot: 0, avg_duration_ms: null };
+  const t = totals ?? { total: 0, received: 0, filtered: 0, honeypot: 0, forwarded: 0, forward_failed: 0 };
   const out: Analytics = {
     range,
     granularity,
-    totals: { total: t.total ?? 0, sent: t.sent ?? 0, failed: t.failed ?? 0, filtered: t.filtered ?? 0, honeypot: t.honeypot ?? 0, avg_duration_ms: t.avg_duration_ms ? Math.round(t.avg_duration_ms) : null },
+    totals: { total: t.total ?? 0, received: t.received ?? 0, filtered: t.filtered ?? 0, honeypot: t.honeypot ?? 0, forwarded: t.forwarded ?? 0, forward_failed: t.forward_failed ?? 0 },
     series: [...map.values()].sort((a, b) => a.bucket.localeCompare(b.bucket)),
-    by_mapping: byMapping.results.map((r) => ({ ...r, sent: r.sent ?? 0, failed: r.failed ?? 0, filtered: r.filtered ?? 0, honeypot: r.honeypot ?? 0 })),
+    by_inbox: byInbox.results.map((r) => ({ ...r, received: r.received ?? 0, filtered: r.filtered ?? 0, honeypot: r.honeypot ?? 0 })),
     top_origins: origins.results,
     top_countries: countries.results,
     errors: errors.results,
   };
   return c.json({ ok: true, analytics: out });
 });
-

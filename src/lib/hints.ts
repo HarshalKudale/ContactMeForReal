@@ -1,0 +1,24 @@
+/** Plain-language explanations for the error codes shown on a message. */
+export const HINTS: Record<string, string> = {
+  E_RECIPIENT_PLAN_RESTRICTED: "An address isn't a verified destination. On the Workers Free plan Cloudflare only sends to verified addresses: verify it under Forwarding, or, if this account is on Workers Paid, set the plan in Settings.",
+  E_RECIPIENT_NOT_ALLOWED: "An address isn't allowed, or the sender domain isn't onboarded to Email Sending.",
+  E_SENDER_DOMAIN_NOT_AVAILABLE: "The sender domain isn't onboarded to Email Sending (Compute → Email Service → Email Sending → Onboard domain).",
+  E_SENDER_DOMAIN_NOT_CONFIGURED: "The sender domain has no Email Sending configuration yet.",
+  E_EMAIL_SENDING_NOT_READY: "Domain onboarding is still finishing. Try again in a few minutes.",
+  E_RATE_LIMIT_EXCEEDED: "Cloudflare's per-zone sending rate was exceeded. Try again shortly.",
+  E_DAILY_LIMIT_EXCEEDED: "Cloudflare's daily sending quota was reached.",
+  E_RECIPIENT_SUPPRESSED: "An address is on Cloudflare's suppression list (e.g. after a bounce).",
+  honeypot: "A hidden field was filled in, which is almost always a bot.",
+  blocked_keyword: "A blocked keyword matched the content.",
+  too_many_links: "More links than this inbox allows.",
+  missing_field: "A required field was missing.",
+  invalid_email: "The reply-to field wasn't a valid email address.",
+};
+
+export const SPAM_LABELS: Record<string, string> = {
+  honeypot: "Spam trap",
+  blocked_keyword: "Blocked keyword",
+  too_many_links: "Too many links",
+  missing_field: "Missing field",
+  invalid_email: "Invalid email",
+};

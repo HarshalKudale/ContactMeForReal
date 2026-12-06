@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { Activity, AlertTriangle, CheckCircle2, Clock, Filter, ShieldBan } from "lucide-react";
+import { Activity, Clock, Filter, Forward, Inbox, ShieldBan } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -9,11 +9,11 @@ import { Progress } from "@/components/ui/progress";
 import { useAnalytics } from "@/lib/api";
 
 const config = {
-  sent: { label: "Sent", color: "var(--chart-1)" },
+  received: { label: "Received", color: "var(--chart-1)" },
   filtered: { label: "Filtered", color: "var(--chart-3)" },
-  honeypot: { label: "Honeypot", color: "var(--chart-4)" },
-  failed: { label: "Failed", color: "var(--chart-2)" },
+  honeypot: { label: "Spam trap", color: "var(--chart-4)" },
 } satisfies ChartConfig;
+const KEYS = ["received", "filtered", "honeypot"] as const;
 
 const ranges = [["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]] as const;
 
@@ -38,12 +38,11 @@ function tickLabel(bucket: string, granularity: "hour" | "day") {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?: string; showBreakdown?: boolean }) {
+export function AnalyticsPanel({ inboxId, showBreakdown = true }: { inboxId?: string; showBreakdown?: boolean }) {
   const [range, setRange] = useState("7d");
-  const { data, isLoading } = useAnalytics(range, mappingId);
+  const { data, isLoading } = useAnalytics(range, inboxId);
   const a = data?.analytics;
   const t = a?.totals;
-  const rate = t && t.sent + t.failed > 0 ? Math.round((t.sent / (t.sent + t.failed)) * 100) : null;
 
   return (
     <div className="space-y-4">
@@ -60,15 +59,15 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Stat icon={Activity} label="Submissions" value={t.total.toLocaleString()} hint={`last ${ranges.find((r) => r[0] === range)?.[1]}`} />
-            <Stat icon={CheckCircle2} label="Delivered" value={t.sent.toLocaleString()} hint={rate === null ? "no deliveries yet" : `${rate}% delivery rate`} tone="var(--chart-1)" />
-            <Stat icon={AlertTriangle} label="Failed" value={t.failed.toLocaleString()} hint={t.failed ? "check Messages for the error" : "all good"} tone="var(--chart-2)" />
-            <Stat icon={ShieldBan} label="Blocked" value={(t.filtered + t.honeypot).toLocaleString()} hint={`${t.honeypot} honeypot · ${t.filtered} filtered`} tone="var(--chart-3)" />
+            <Stat icon={Inbox} label="In your inboxes" value={t.received.toLocaleString()} hint="accepted and stored" tone="var(--chart-1)" />
+            <Stat icon={Forward} label="Emailed copies" value={t.forwarded.toLocaleString()} hint={t.forward_failed ? `${t.forward_failed} failed, open the message to retry` : t.forwarded ? "all sent" : "forwarding is optional"} tone={t.forward_failed ? "var(--chart-2)" : undefined} />
+            <Stat icon={ShieldBan} label="Blocked as spam" value={(t.filtered + t.honeypot).toLocaleString()} hint={`${t.honeypot} spam trap · ${t.filtered} filtered`} tone="var(--chart-3)" />
           </div>
 
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Submissions over time</CardTitle>
-              <CardDescription className="flex items-center gap-1"><Clock className="size-3" /> UTC{t.avg_duration_ms ? ` · avg delivery ${t.avg_duration_ms} ms` : ""}</CardDescription>
+              <CardDescription className="flex items-center gap-1"><Clock className="size-3" /> UTC</CardDescription>
             </CardHeader>
             <CardContent>
               <ChartContainer config={config} className="h-64 w-full">
@@ -78,7 +77,7 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
                   <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={28} />
                   <ChartTooltip content={<ChartTooltipContent indicator="dot" labelFormatter={(b) => tickLabel(String(b), a.granularity)} />} />
                   <ChartLegend content={<ChartLegendContent />} />
-                  {(["sent", "filtered", "honeypot", "failed"] as const).map((k) => (
+                  {KEYS.map((k) => (
                     <Area key={k} dataKey={k} type="monotone" stackId="1" stroke={`var(--color-${k})`} fill={`var(--color-${k})`} fillOpacity={0.35} />
                   ))}
                 </AreaChart>
@@ -88,32 +87,32 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
 
           {showBreakdown && (
             <div className="grid gap-4 lg:grid-cols-2">
-              {!mappingId && (
+              {!inboxId && (
                 <Card>
-                  <CardHeader><CardTitle className="text-base">By form</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="text-base">By inbox</CardTitle></CardHeader>
                   <CardContent>
-                    {a.by_mapping.every((m) => m.sent + m.failed + m.filtered + m.honeypot === 0) ? (
+                    {a.by_inbox.every((m) => m.received + m.filtered + m.honeypot === 0) ? (
                       <p className="py-8 text-center text-sm text-muted-foreground">No submissions in this period.</p>
                     ) : (
                       <ChartContainer config={config} className="h-60 w-full">
-                        <BarChart data={a.by_mapping} layout="vertical" margin={{ left: 8 }}>
+                        <BarChart data={a.by_inbox} layout="vertical" margin={{ left: 8 }}>
                           <CartesianGrid horizontal={false} />
                           <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={120} tickFormatter={(s: string) => (s.length > 18 ? s.slice(0, 17) + "…" : s)} />
                           <XAxis type="number" allowDecimals={false} hide />
                           <ChartTooltip content={<ChartTooltipContent />} />
-                          {(["sent", "filtered", "honeypot", "failed"] as const).map((k) => <Bar key={k} dataKey={k} stackId="a" fill={`var(--color-${k})`} barSize={22} radius={2} />)}
+                          {KEYS.map((k) => <Bar key={k} dataKey={k} stackId="a" fill={`var(--color-${k})`} barSize={22} radius={2} />)}
                         </BarChart>
                       </ChartContainer>
                     )}
                   </CardContent>
                 </Card>
               )}
-              <Card className={mappingId ? "lg:col-span-1" : ""}>
+              <Card className={inboxId ? "lg:col-span-1" : ""}>
                 <CardHeader><CardTitle className="text-base">Where messages come from</CardTitle><CardDescription>Top websites and countries</CardDescription></CardHeader>
                 <CardContent className="space-y-5">
                   <Ranked title="Websites" rows={a.top_origins.map((o) => [o.origin.replace(/^https?:\/\//, ""), o.count])} />
                   <Ranked title="Countries" rows={a.top_countries.map((o) => [o.country, o.count])} />
-                  {a.errors.length > 0 && <Ranked title="Errors & block reasons" icon={<Filter className="size-3" />} rows={a.errors.map((o) => [o.code, o.count])} />}
+                  {a.errors.length > 0 && <Ranked title="Block reasons & errors" icon={<Filter className="size-3" />} rows={a.errors.map((o) => [o.code, o.count])} />}
                 </CardContent>
               </Card>
             </div>

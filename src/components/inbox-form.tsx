@@ -11,13 +11,14 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/tag-input";
 import { useDomains } from "@/lib/api";
-import { DEFAULT_FILTERS, type Filters, type Mapping, type MappingMode } from "@shared/types";
+import { DEFAULT_FILTERS, type Filters, type Inbox, type InboxMode } from "@shared/types";
 import { cn } from "@/lib/utils";
 
 export interface Draft {
-  name: string; description: string; mode: MappingMode;
+  name: string; description: string; mode: InboxMode;
+  /** Optional email forwarding. The addresses are kept while it's off. */
+  forward_enabled: boolean; forward_to: string[];
   sender_local: string; sender_domain: string; sender_name: string;
-  receiver_email: string;
   subject_template: string; reply_to_field: string;
   allowed_origins: string[]; honeypot_field: string; turnstile_secret: string;
   filters: Filters;
@@ -26,32 +27,35 @@ export interface Draft {
 
 export const emptyDraft = (): Draft => ({
   name: "", description: "", mode: "browser",
+  forward_enabled: false, forward_to: [],
   sender_local: "contact", sender_domain: "", sender_name: "",
-  receiver_email: "",
-  subject_template: "[{{mapping}}] New message from {{name}}", reply_to_field: "email",
+  subject_template: "[{{inbox}}] New message from {{name}}", reply_to_field: "email",
   allowed_origins: [], honeypot_field: "website", turnstile_secret: "",
   filters: { ...DEFAULT_FILTERS, requiredFields: ["email", "message"] },
   rate_limit_max: "5", rate_limit_window: "60", daily_limit: "200", retention_days: "",
 });
 
-export function mappingToDraft(m: Mapping): Draft {
+export function inboxToDraft(m: Inbox): Draft {
   const [local, ...rest] = m.sender_email.split("@");
   return {
     name: m.name, description: m.description, mode: m.mode,
-    sender_local: local, sender_domain: rest.join("@"), sender_name: m.sender_name,
-    receiver_email: m.receiver_email, subject_template: m.subject_template, reply_to_field: m.reply_to_field,
+    forward_enabled: m.forward_enabled, forward_to: m.forward_to,
+    sender_local: local || "contact", sender_domain: rest.join("@"), sender_name: m.sender_name,
+    subject_template: m.subject_template, reply_to_field: m.reply_to_field,
     allowed_origins: m.allowed_origins, honeypot_field: m.honeypot_field, turnstile_secret: m.turnstile_secret,
     filters: m.filters, rate_limit_max: String(m.rate_limit_max), rate_limit_window: String(m.rate_limit_window),
     daily_limit: String(m.daily_limit), retention_days: m.retention_days === null ? "" : String(m.retention_days),
   };
 }
 
-export const senderEmail = (d: Draft) => `${d.sender_local.trim().toLowerCase()}@${d.sender_domain.trim().toLowerCase()}`;
+/** "" until a domain is chosen, so an inbox that never forwards has no sender at all. */
+export const senderEmail = (d: Draft) => (d.sender_domain.trim() ? `${d.sender_local.trim().toLowerCase()}@${d.sender_domain.trim().toLowerCase()}` : "");
 
 export function draftToBody(d: Draft) {
   return {
     name: d.name.trim(), description: d.description.trim(), mode: d.mode,
-    sender_email: senderEmail(d), sender_name: d.sender_name.trim(), receiver_email: d.receiver_email.trim().toLowerCase(),
+    forward_enabled: d.forward_enabled, forward_to: d.forward_to,
+    sender_email: senderEmail(d), sender_name: d.sender_name.trim(),
     subject_template: d.subject_template, reply_to_field: d.reply_to_field.trim(),
     allowed_origins: d.mode === "browser" ? d.allowed_origins : [],
     honeypot_field: d.mode === "browser" ? d.honeypot_field.trim() : "",
@@ -70,8 +74,8 @@ type SectionProps = { d: Draft; set: (patch: Partial<Draft>) => void };
 export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean }) {
   return (
       <Field>
-        <FieldLabel>Where will the messages come from?</FieldLabel>
-        <RadioGroup value={d.mode} onValueChange={(v) => set({ mode: v as MappingMode, rate_limit_max: v === "server" ? "60" : "5" })} className="grid gap-3 sm:grid-cols-2" disabled={locked}>
+        <FieldLabel>Where will messages come from?</FieldLabel>
+        <RadioGroup value={d.mode} onValueChange={(v) => set({ mode: v as InboxMode, rate_limit_max: v === "server" ? "60" : "5" })} className="grid gap-3 sm:grid-cols-2" disabled={locked}>
           {([
             ["browser", Globe, "A form on my website", "Visitors fill it in on your site"],
             ["server", KeyRound, "My own server or app", "Sends with a secret key"],
@@ -82,7 +86,7 @@ export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean 
             </label>
           ))}
         </RadioGroup>
-        {locked ? <FieldDescription>Can't be changed later. Create a new form instead.</FieldDescription> : null}
+        {locked ? <FieldDescription>Can't be changed later. Create a new inbox instead.</FieldDescription> : null}
       </Field>
   );
 }
@@ -92,21 +96,21 @@ export function BasicsSection({ d, set, modeLocked, formId }: SectionProps & { m
     <FieldGroup>
       <Field>
         <FieldLabel htmlFor="name">Name</FieldLabel>
-        <Input id="name" placeholder="Website contact form" value={d.name} onChange={(e) => set({ name: e.target.value })} />
+        <Input id="name" placeholder="Portfolio" value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </Field>
       {formId && (
         <Field>
-          <FieldLabel htmlFor="form-id">Form ID</FieldLabel>
+          <FieldLabel htmlFor="form-id">Inbox ID</FieldLabel>
           <InputGroup>
             <InputGroupInput id="form-id" readOnly value={formId} className="font-mono text-xs" />
-            <InputGroupAddon align="inline-end"><CopyButton value={formId} label="Form ID" /></InputGroupAddon>
+            <InputGroupAddon align="inline-end"><CopyButton value={formId} label="Inbox ID" /></InputGroupAddon>
           </InputGroup>
-          <FieldDescription>Identifies this form. It's part of the web address and can't be changed.</FieldDescription>
+          <FieldDescription>Identifies this inbox. It's part of the web address and can't be changed.</FieldDescription>
         </Field>
       )}
       <Field>
         <FieldLabel htmlFor="description">Description <span className="text-muted-foreground">(optional)</span></FieldLabel>
-        <Input id="description" placeholder="Contact form on example.com" value={d.description} onChange={(e) => set({ description: e.target.value })} />
+        <Input id="description" placeholder="Contact form on my portfolio" value={d.description} onChange={(e) => set({ description: e.target.value })} />
       </Field>
       <ModeField d={d} set={set} locked={modeLocked} />
     </FieldGroup>
@@ -128,7 +132,7 @@ export function SenderSection({ d, set }: SectionProps) {
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="sender-domain">Send from</FieldLabel>
+        <FieldLabel htmlFor="sender-domain">Send copies from</FieldLabel>
         {isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading your domains…</div> : (
           <>
             {listed && (
@@ -151,7 +155,7 @@ export function SenderSection({ d, set }: SectionProps) {
           <InputGroupInput id="sender-local" value={d.sender_local} onChange={(e) => set({ sender_local: e.target.value.replace(/[^A-Za-z0-9._+-]/g, "") })} />
           <InputGroupAddon align="inline-end"><InputGroupText>@{d.sender_domain || "your-domain"}</InputGroupText></InputGroupAddon>
         </InputGroup>
-        <FieldDescription>Emails come from <b>{senderEmail(d)}</b>. Replies go to the visitor.</FieldDescription>
+        <FieldDescription>Copies come from <b>{senderEmail(d) || `${d.sender_local || "contact"}@your-domain`}</b>. Replying goes to the visitor.</FieldDescription>
       </Field>
     </FieldGroup>
   );
@@ -207,9 +211,9 @@ export function ContentSection({ d, set }: SectionProps) {
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="subject">Email subject</FieldLabel>
+        <FieldLabel htmlFor="subject">Subject</FieldLabel>
         <Input id="subject" value={d.subject_template} onChange={(e) => set({ subject_template: e.target.value })} />
-        <FieldDescription>Use <code>{"{{name}}"}</code> to insert what the visitor typed.</FieldDescription>
+        <FieldDescription>Shown in the message list, and used for the email if you forward. Use <code>{"{{name}}"}</code> to insert what the visitor typed, and <code>{"{{inbox}}"}</code> for this inbox's name.</FieldDescription>
       </Field>
       <Field>
         <FieldLabel htmlFor="replyto">Visitor email field</FieldLabel>

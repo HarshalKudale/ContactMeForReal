@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import type { Mapping } from "../shared/types";
+import type { Inbox } from "../shared/types";
 import type { Fields } from "./payload";
 import { cleanLine } from "./payload";
 import { isEmail } from "./filters";
@@ -8,14 +8,15 @@ export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-export function renderSubject(template: string, mappingName: string, fields: Fields): string {
+export function renderSubject(template: string, inboxName: string, fields: Fields): string {
   const lookup = (key: string): string => {
-    if (key === "mapping") return mappingName;
+    // `{{mapping}}` is what inboxes were called before they were inboxes; saved templates still use it.
+    if (key === "inbox" || key === "mapping") return inboxName;
     return fields.find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1] ?? "";
   };
   const raw = template.replace(/\{\{\s*([\w.\- ]{1,64}?)\s*\}\}/g, (_, k: string) => cleanLine(lookup(k), 120));
   const line = cleanLine(raw, 200).replace(/\s+from\s*$/i, "");
-  return line || `New submission: ${cleanLine(mappingName, 120)}`;
+  return line || `New submission: ${cleanLine(inboxName, 120)}`;
 }
 
 export interface Composed {
@@ -33,11 +34,11 @@ export interface MailMeta {
   isTest?: boolean;
 }
 
-export function composeSubmission(mapping: Mapping, fields: Fields, meta: MailMeta): Composed {
-  let subject = renderSubject(mapping.subject_template, mapping.name, fields);
+export function composeSubmission(inbox: Inbox, fields: Fields, meta: MailMeta): Composed {
+  let subject = renderSubject(inbox.subject_template, inbox.name, fields);
   if (meta.isTest) subject = `[Test] ${subject}`;
-  const rt = mapping.reply_to_field
-    ? fields.find(([k]) => k.toLowerCase() === mapping.reply_to_field.toLowerCase())?.[1] ?? ""
+  const rt = inbox.reply_to_field
+    ? fields.find(([k]) => k.toLowerCase() === inbox.reply_to_field.toLowerCase())?.[1] ?? ""
     : "";
   const replyTo = rt && isEmail(rt) ? rt : null;
   const when = new Date(meta.at).toUTCString();
@@ -50,7 +51,7 @@ export function composeSubmission(mapping: Mapping, fields: Fields, meta: MailMe
     )
     .join("");
   const footerBits = [
-    `Mapping: ${escapeHtml(mapping.name)}`,
+    `Inbox: ${escapeHtml(inbox.name)}`,
     meta.origin ? `From: ${escapeHtml(meta.origin)}` : null,
     meta.country ? `Country: ${escapeHtml(meta.country)}` : null,
     `Received: ${escapeHtml(when)}`,
@@ -60,7 +61,7 @@ export function composeSubmission(mapping: Mapping, fields: Fields, meta: MailMe
   const html =
     `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">` +
     `<div style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden">` +
-    `<div style="padding:18px 20px;border-bottom:1px solid #e5e7eb"><div style="font-size:12px;color:#6b7280;text-transform:none">${meta.isTest ? "Test submission · " : ""}${escapeHtml(mapping.name)}</div>` +
+    `<div style="padding:18px 20px;border-bottom:1px solid #e5e7eb"><div style="font-size:12px;color:#6b7280;text-transform:none">${meta.isTest ? "Test submission · " : ""}${escapeHtml(inbox.name)}</div>` +
     `<div style="font-size:17px;font-weight:700;color:#111827;margin-top:2px">${escapeHtml(subject)}</div></div>` +
     `<table style="width:100%;border-collapse:collapse" cellpadding="0" cellspacing="0">${rows}</table>` +
     (replyTo
@@ -91,19 +92,20 @@ export function describeError(e: unknown): DeliveryError {
 }
 
 export const ERROR_HINTS: Record<string, string> = {
-  E_RECIPIENT_PLAN_RESTRICTED: "The receiver is not a verified destination address. Verify it in Email Routing → Destination addresses.",
-  E_RECIPIENT_NOT_ALLOWED: "The receiver is not allowed for this binding or the sender domain is not onboarded.",
+  E_RECIPIENT_PLAN_RESTRICTED:
+    "An address isn't a verified destination, and this Cloudflare account can only send to verified ones (that's the Workers Free plan). Verify it under Email Routing → Destination addresses, or choose the Free plan under Email forwarding if the account isn't on Workers Paid.",
+  E_RECIPIENT_NOT_ALLOWED: "An address isn't allowed for this binding, or the sender domain isn't onboarded.",
   E_SENDER_DOMAIN_NOT_AVAILABLE: "The sender domain is not onboarded to Email Sending. Onboard it under Compute → Email Service → Email Sending.",
   E_SENDER_DOMAIN_NOT_CONFIGURED: "The sender domain has no Email Sending configuration.",
   E_EMAIL_SENDING_NOT_READY: "Domain onboarding is still in progress. Retry in a few minutes.",
   E_RATE_LIMIT_EXCEEDED: "Cloudflare's per-zone sending rate limit was hit. Retry shortly.",
   E_DAILY_LIMIT_EXCEEDED: "Cloudflare's daily sending quota was reached.",
-  E_RECIPIENT_SUPPRESSED: "The receiver is on Cloudflare's suppression list.",
+  E_RECIPIENT_SUPPRESSED: "An address is on Cloudflare's suppression list.",
 };
 
 export async function sendMail(
   env: Env,
-  m: { from: string; fromName: string; to: string; composed: Composed },
+  m: { from: string; fromName: string; to: string[]; composed: Composed },
 ): Promise<{ messageId: string }> {
   const fromName = cleanLine(m.fromName, 80).replace(/[<>"\;:,@]/g, "");
   return env.EMAIL.send({
@@ -113,24 +115,5 @@ export async function sendMail(
     html: m.composed.html,
     text: m.composed.text,
     ...(m.composed.replyTo ? { replyTo: m.composed.replyTo } : {}),
-  });
-}
-
-export async function sendVerificationCode(
-  env: Env,
-  p: { from: string; to: string; code: string },
-): Promise<{ messageId: string }> {
-  const html =
-    `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">` +
-    `<div style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:28px;text-align:center">` +
-    `<div style="font-size:15px;color:#374151">Your ContactMeForReal confirmation code</div>` +
-    `<div style="font-size:38px;font-weight:800;letter-spacing:8px;margin:18px 0;color:#111827">${escapeHtml(p.code)}</div>` +
-    `<div style="font-size:13px;color:#6b7280">Enter this code in the dashboard to confirm that <b>${escapeHtml(p.to)}</b> receives mail sent from <b>${escapeHtml(p.from)}</b>. It expires in 15 minutes.</div></div></body></html>`;
-  return env.EMAIL.send({
-    to: p.to,
-    from: { email: p.from, name: "ContactMeForReal" },
-    subject: `ContactMeForReal confirmation code: ${p.code}`,
-    html,
-    text: `Your ContactMeForReal confirmation code is ${p.code}\n\nEnter it in the dashboard to confirm that ${p.to} receives mail sent from ${p.from}. It expires in 15 minutes.`,
   });
 }

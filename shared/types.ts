@@ -1,8 +1,14 @@
 // Types shared between the Worker and the dashboard SPA.
 
-export type MappingMode = "server" | "browser";
-export type MappingStatus = "active" | "paused";
-export type MessageStatus = "sent" | "failed" | "filtered" | "honeypot";
+export type InboxMode = "server" | "browser";
+export type InboxStatus = "active" | "paused";
+/** `received`: accepted and stored. `filtered` / `honeypot`: rejected as spam; kept in the Spam folder for review. */
+export type MessageStatus = "received" | "filtered" | "honeypot";
+/** What happened when a stored message was forwarded by email. `null` on a message means it wasn't forwarded. */
+export type ForwardStatus = "sent" | "failed";
+export type WorkersPlan = "free" | "paid";
+/** `auto` follows what Cloudflare reports for the connected token; `free`/`paid` are a manual override. */
+export type WorkersPlanSetting = "auto" | WorkersPlan;
 
 export interface Filters {
   /** Fields that must be present and non-empty, otherwise the submission is rejected (422). */
@@ -21,7 +27,7 @@ export interface Filters {
   allowedEmailDomains: string[];
   /** Visitor IPs that are always rejected. */
   blockedIps: string[];
-  /** Strip HTML tags from every value (values are always escaped in the email either way). */
+  /** Strip HTML tags from every value (values are always escaped when forwarded by email either way). */
   stripHtml: boolean;
   /** Require the reply-to field to be present and a valid email address. */
   requireValidReplyTo: boolean;
@@ -40,17 +46,23 @@ export const DEFAULT_FILTERS: Filters = {
   requireValidReplyTo: false,
 };
 
-export interface Mapping {
+/** One inbox: a place where one form (or backend) delivers messages. Optionally forwards a copy by email. */
+export interface Inbox {
   id: string;
+  /** The random id in the public address `/v1/send/<slug>`. */
   slug: string;
   name: string;
   description: string;
-  status: MappingStatus;
-  mode: MappingMode;
+  status: InboxStatus;
+  mode: InboxMode;
+  /** Email forwarding is optional. When off, messages only land in this inbox. */
+  forward_enabled: boolean;
+  /** Addresses that get a copy of every message while forwarding is on. */
+  forward_to: string[];
+  /** The address forwarded mail comes from (on a domain onboarded for Email Sending). "" until forwarding is set up. */
   sender_email: string;
   sender_name: string;
-  sender_domain: string;
-  receiver_email: string;
+  /** Subject of the stored message and of the forwarded email. */
   subject_template: string;
   reply_to_field: string;
   allowed_origins: string[];
@@ -63,18 +75,26 @@ export interface Mapping {
   rate_limit_window: number;
   daily_limit: number;
   retention_days: number | null;
-  verified_at: number;
   created_at: number;
   updated_at: number;
 }
 
-export interface MappingWithStats extends Mapping {
-  stats: { sent: number; failed: number; filtered: number; honeypot: number; last_at: number | null };
+export interface InboxWithStats extends Inbox {
+  stats: {
+    /** Messages in the inbox (spam excluded). */
+    total: number;
+    unread: number;
+    /** Filtered + honeypot messages waiting in Spam. */
+    spam: number;
+    /** Received messages whose email forward failed. */
+    forward_failed: number;
+    last_at: number | null;
+  };
 }
 
 export interface ApiKey {
   id: string;
-  mapping_id: string;
+  inbox_id: string;
   name: string;
   prefix: string;
   created_at: number;
@@ -84,18 +104,23 @@ export interface ApiKey {
 
 export interface MessageRecord {
   id: string;
-  mapping_id: string;
-  mapping_name?: string;
-  mapping_slug?: string;
+  inbox_id: string;
+  inbox_name?: string;
+  inbox_slug?: string;
   status: MessageStatus;
   is_test: boolean;
+  read: boolean;
+  starred: boolean;
+  /** Why a spam message was rejected. */
   error_code: string | null;
   error_message: string | null;
-  sender_email: string;
-  receiver_email: string;
   subject: string;
   reply_to: string | null;
   payload: [string, string][];
+  forward_status: ForwardStatus | null;
+  forward_to: string[];
+  forward_error_code: string | null;
+  forward_error_message: string | null;
   email_id: string | null;
   visitor_hash: string | null;
   country: string | null;
@@ -119,14 +144,21 @@ export interface InstanceInfo {
   base_url: string;
   default_retention_days: number;
   cloudflare: { token_configured: boolean; token_unreadable: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
-  mappings: number;
+  forwarding: {
+    /** What the dashboard setting says. */
+    plan_setting: WorkersPlanSetting;
+    /** What forwarding actually assumes right now. On `paid`, recipients don't have to be verified. */
+    plan: WorkersPlan;
+    /** What Cloudflare reported for the connected token, when it could tell. Best effort. */
+    plan_detected: WorkersPlan | null;
+  };
+  inboxes: number;
 }
 
 export interface AnalyticsPoint {
   /** ISO date (YYYY-MM-DD) or ISO hour (YYYY-MM-DDTHH:00) in UTC. */
   bucket: string;
-  sent: number;
-  failed: number;
+  received: number;
   filtered: number;
   honeypot: number;
 }
@@ -134,9 +166,9 @@ export interface AnalyticsPoint {
 export interface Analytics {
   range: string;
   granularity: "hour" | "day";
-  totals: { total: number; sent: number; failed: number; filtered: number; honeypot: number; avg_duration_ms: number | null };
+  totals: { total: number; received: number; filtered: number; honeypot: number; forwarded: number; forward_failed: number };
   series: AnalyticsPoint[];
-  by_mapping: { mapping_id: string; name: string; slug: string; sent: number; failed: number; filtered: number; honeypot: number }[];
+  by_inbox: { inbox_id: string; name: string; slug: string; received: number; filtered: number; honeypot: number }[];
   top_origins: { origin: string; count: number }[];
   top_countries: { country: string; count: number }[];
   errors: { code: string; count: number }[];
@@ -148,7 +180,7 @@ export interface DestinationAddress {
   verified: boolean;
   created: string | null;
   verified_at: string | null;
-  /** Names of forms currently delivering to this address. */
+  /** Names of inboxes currently forwarding to this address. */
   used_by: string[];
 }
 

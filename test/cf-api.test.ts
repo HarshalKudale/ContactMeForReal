@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DomainNotInAccountError, onboardSendingDomain, addDestination, bustCaches, clearToken, listDestinations, listSendingDomains, resolveAccount, saveToken, tokenConfigured, tokenSource, tokenUnreadable, inspectToken, TokenCheckError } from "../worker/cf-api";
+import { DomainNotInAccountError, onboardSendingDomain, addDestination, bustCaches, clearToken, listDestinations, listSendingDomains, readWorkersPlan, resolveAccount, saveToken, tokenConfigured, tokenSource, tokenUnreadable, inspectToken, TokenCheckError } from "../worker/cf-api";
 import type { Env } from "../worker/env";
 
 const env = { CF_API_TOKEN: "test-token-123456", DB: fakeDb() } as unknown as Env;
@@ -255,5 +255,23 @@ describe("cloudflare api client", () => {
       "/client/v4/accounts/acc1/email/routing/addresses": () => new Response(JSON.stringify({ success: false, errors: [{ code: 1004, message: "Address already exists" }] }), { status: 400 }),
     });
     await expect(addDestination(env, "x@y.com")).rejects.toThrow("Address already exists");
+  });
+});
+
+describe("readWorkersPlan (best-effort reading of the subscriptions list)", () => {
+  const sub = (id: string, name: string, state = "Paid") => ({ state, rate_plan: { id, public_name: name } });
+  it("says paid when an active Workers Paid subscription is listed", () => {
+    expect(readWorkersPlan([sub("free", "Free"), sub("workers_paid", "Workers Paid")])).toBe("paid");
+    expect(readWorkersPlan([{ state: "Provisioned", product: { name: "Workers Standard" } }])).toBe("paid");
+  });
+  it("says free when the list loads but has no paid Workers plan", () => {
+    expect(readWorkersPlan([sub("pro", "Pro Website")])).toBe("free");
+    expect(readWorkersPlan([])).toBe("free");
+    expect(readWorkersPlan([sub("workers_paid", "Workers Paid", "Cancelled")])).toBe("free");
+    expect(readWorkersPlan([sub("workers_free", "Workers Free")])).toBe("free");
+  });
+  it("can't tell from anything unexpected", () => {
+    expect(readWorkersPlan(null)).toBeNull();
+    expect(readWorkersPlan({ nope: true })).toBeNull();
   });
 });

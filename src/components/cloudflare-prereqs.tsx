@@ -4,7 +4,6 @@ import { api, useApiMutation, useDomains, useInstance } from "@/lib/api";
 import type { OnboardedDomain } from "@shared/types";
 
 export const SENDING_PAGE = "https://dash.cloudflare.com/?to=/:account/email-service/sending";
-const ROUTING = "https://dash.cloudflare.com/?to=/:account/email-service/routing";
 const DOMAIN = /^([a-z0-9-]+\.)+[a-z]{2,}$/;
 
 function Row({ title, hint, href }: { title: string; hint: string; href: string }) {
@@ -69,8 +68,4 @@ export function SenderSetupRow({ domain }: { domain: string }) {
       )}
     </div>
   );
-}
-
-export function InboxSetupRow() {
-  return <Row title="Verify this inbox" hint="Cloudflare → Email Routing → Destination addresses" href={ROUTING} />;
 }

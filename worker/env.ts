@@ -23,6 +23,8 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   CF_ACCOUNT_ID?: string;
+  /** Only for local development and tests: point the Cloudflare API client at a fake. Leave unset in production. */
+  CF_API_BASE?: string;
   DEFAULT_RETENTION_DAYS?: string;
 }
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
@@ -33,7 +33,7 @@ export function ChangePasswordCard() {
 
   return (
     <Card>
-      <CardHeader><CardTitle className="text-base">Password</CardTitle></CardHeader>
+      <CardHeader><CardTitle className="text-base">Change password</CardTitle><CardDescription>Changing it signs you out everywhere else.</CardDescription></CardHeader>
       <CardContent>
         <form onSubmit={submit} className="max-w-sm">
           <FieldGroup>

@@ -20,7 +20,7 @@ export async function maybeRunMaintenance(env: Env): Promise<void> {
 export async function retentionPurge(env: Env): Promise<void> {
   const def = await getDefaultRetention(env);
   const now = Date.now();
-  // Per-mapping overrides first, then the instance default for the rest (retention 0 = keep forever).
+  // Per-inbox overrides first, then the instance default for the rest (retention 0 = keep forever).
   await env.DB.prepare(
     "DELETE FROM messages WHERE mapping_id IN (SELECT id FROM mappings WHERE retention_days IS NOT NULL AND retention_days > 0) " +
       "AND created_at < ? - (SELECT retention_days FROM mappings WHERE id = messages.mapping_id) * 86400000",
@@ -29,6 +29,5 @@ export async function retentionPurge(env: Env): Promise<void> {
     await env.DB.prepare("DELETE FROM messages WHERE created_at < ? AND mapping_id IN (SELECT id FROM mappings WHERE retention_days IS NULL)")
       .bind(now - def * 86400_000).run();
   }
-  await env.DB.prepare("DELETE FROM email_tests WHERE created_at < ?").bind(now - 86400_000).run();
   await purgeCounters(env);
 }

@@ -1,33 +1,26 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useInstance, useMappings, useSession } from "@/lib/api";
+import { useInboxes, useSession } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import Login from "@/pages/login";
 import Setup from "@/pages/setup";
-import Overview from "@/pages/overview";
-import Mappings from "@/pages/mappings";
-import MappingWizard from "@/pages/mapping-wizard";
-import MappingDetail from "@/pages/mapping-detail";
-import Messages from "@/pages/messages";
+import MailPage from "@/pages/mail";
+import InboxWizard from "@/pages/inbox-wizard";
+import InboxSettings from "@/pages/inbox-settings";
+import Insights from "@/pages/insights";
 import SettingsPage from "@/pages/settings";
-import Addresses from "@/pages/addresses";
-import ConnectPage, { SKIP_KEY } from "@/pages/connect";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
 }
 
-/** First run: connect Cloudflare, then create the first form, instead of an empty overview. */
+/** First run: go straight to creating an inbox. Nothing else is needed (Cloudflare and email copies are optional extras). */
 function FirstRunGate({ children }: { children: React.ReactNode }) {
-  const { data, isLoading } = useMappings();
-  const { data: instance, isLoading: loadingInstance } = useInstance();
+  const { data, isLoading, isFetching } = useInboxes();
   const { pathname } = useLocation();
-  if (isLoading || loadingInstance) return <Splash />;
-  if (data && data.mappings.length === 0 && pathname === "/") {
-    const connected = instance?.instance.cloudflare.token_configured;
-    if (!connected && !localStorage.getItem(SKIP_KEY)) return <Navigate to="/connect" replace />;
-    return <Navigate to="/mappings/new?first=1" replace />;
-  }
+  // An empty list that is still being refreshed may just be a cached copy from before the first inbox was made.
+  if (isLoading || (isFetching && data?.inboxes.length === 0)) return <Splash />;
+  if (data && data.inboxes.length === 0 && pathname === "/mail") return <Navigate to="/inboxes/new?first=1" replace />;
   return <>{children}</>;
 }
 
@@ -43,15 +36,19 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/" replace />} />
-      {/* Full-screen onboarding pages: no dashboard chrome. */}
-      <Route path="/connect" element={<ConnectPage />} />
-      <Route path="/mappings/new" element={<MappingWizard />} />
+      {/* Full-screen onboarding pages: no mail chrome. */}
+      {/* Old links: Cloudflare setup now lives in Account settings. */}
+      <Route path="/connect" element={<Navigate to="/settings?tab=cloudflare" replace />} />
+      <Route path="/forwarding" element={<Navigate to="/settings?tab=cloudflare" replace />} />
+      <Route path="/inboxes/new" element={<InboxWizard />} />
       <Route element={<AppShell />}>
-        <Route path="/" element={<FirstRunGate><Overview /></FirstRunGate>} />
-        <Route path="/mappings" element={<Mappings />} />
-        <Route path="/mappings/:id" element={<MappingDetail />} />
-        <Route path="/messages" element={<Messages />} />
-        <Route path="/addresses" element={<Addresses />} />
+        <Route path="/" element={<Navigate to="/mail" replace />} />
+        <Route path="/mail" element={<FirstRunGate><MailPage /></FirstRunGate>} />
+        <Route path="/mail/starred" element={<MailPage />} />
+        <Route path="/mail/spam" element={<MailPage />} />
+        <Route path="/mail/inbox/:inboxId" element={<MailPage />} />
+        <Route path="/inboxes/:id" element={<InboxSettings />} />
+        <Route path="/insights" element={<Insights />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

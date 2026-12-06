@@ -2,13 +2,12 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../env";
 import { hashVisitor, randomToken, sha256Hex } from "../crypto";
-import { getMappingBySlug } from "../mappings";
+import { getInboxBySlug } from "../inboxes";
 import { originAllowed, requestOrigin } from "../origins";
 import { PayloadError, parsePayload, type Fields } from "../payload";
 import { applyFilters } from "../filters";
 import { hit } from "../ratelimit";
-import { deliverSubmission, recordMessage, type SubmissionMeta } from "../pipeline";
-import { ERROR_HINTS } from "../mail";
+import { canForward, forwardSubmission, recordMessage, storeSubmission, type SubmissionMeta } from "../pipeline";
 import { maybeRunMaintenance } from "../maintenance";
 
 export const ingest = new Hono<{ Bindings: Env }>();
@@ -88,9 +87,9 @@ function extractKey(c: Ctx): string | null {
 }
 
 ingest.options("/send/:slug", async (c) => {
-  const mapping = await getMappingBySlug(c.env, c.req.param("slug"));
+  const inbox = await getInboxBySlug(c.env, c.req.param("slug"));
   const origin = c.req.header("Origin");
-  if (!mapping || mapping.mode !== "browser" || !origin || !originAllowed(origin, mapping.allowed_origins)) {
+  if (!inbox || inbox.mode !== "browser" || !origin || !originAllowed(origin, inbox.allowed_origins)) {
     return new Response(null, { status: 403, headers: { Vary: "Origin" } });
   }
   return new Response(null, { status: 204, headers: corsHeaders(new URL(origin).origin) });
@@ -100,8 +99,8 @@ ingest.post("/send/:slug", async (c) => {
   const startedAt = Date.now();
   const env = c.env;
   c.executionCtx.waitUntil(maybeRunMaintenance(env).catch((e) => console.error("maintenance failed", e)));
-  const mapping = await getMappingBySlug(env, c.req.param("slug"));
-  if (!mapping) return reply(c, { status: 404, code: "not_found", message: "Form not found." });
+  const inbox = await getInboxBySlug(env, c.req.param("slug"));
+  if (!inbox) return reply(c, { status: 404, code: "not_found", message: "Form not found." });
 
   const ip = c.req.header("CF-Connecting-IP") ?? "";
   const country = c.req.header("CF-IPCountry") ?? null;
@@ -116,20 +115,20 @@ ingest.post("/send/:slug", async (c) => {
     }
   }
 
-  // 2) Authenticate the caller according to the mapping's mode.
+  // 2) Authenticate the caller according to the inbox's mode.
   let authVia: SubmissionMeta["authVia"];
-  let identity: string; // what the per-mapping rate limit is keyed on
+  let identity: string; // what the per-inbox rate limit is keyed on
   let origin: string | null = null;
   let cors: Record<string, string> = {};
 
-  if (mapping.mode === "server") {
+  if (inbox.mode === "server") {
     const key = extractKey(c);
     if (!key) return reply(c, { status: 401, code: "missing_api_key", message: "Send your API key as 'Authorization: Bearer <key>'" });
     const hash = await sha256Hex(key);
     const row = await env.DB.prepare("SELECT id, mapping_id, revoked_at FROM api_keys WHERE key_hash = ?")
       .bind(hash)
       .first<{ id: string; mapping_id: string; revoked_at: number | null }>();
-    if (!row || row.mapping_id !== mapping.id || row.revoked_at) {
+    if (!row || row.mapping_id !== inbox.id || row.revoked_at) {
       return reply(c, { status: 401, code: "invalid_api_key", message: "Invalid or revoked API key" });
     }
     c.executionCtx.waitUntil(env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), row.id).run());
@@ -138,7 +137,7 @@ ingest.post("/send/:slug", async (c) => {
     origin = c.req.header("Origin") ?? null;
   } else {
     origin = requestOrigin(c.req.raw);
-    if (!origin || !originAllowed(origin, mapping.allowed_origins)) {
+    if (!origin || !originAllowed(origin, inbox.allowed_origins)) {
       return reply(c, { status: 403, code: "origin_not_allowed", message: "This website isn't allowed to send messages through this form." });
     }
     cors = corsHeaders(new URL(origin).origin);
@@ -147,11 +146,12 @@ ingest.post("/send/:slug", async (c) => {
   }
   const withCors = (r: Reply): Response => reply(c, { ...r, headers: { ...cors, ...(r.headers ?? {}) } });
 
-  if (mapping.status === "paused") return withCors({ status: 403, code: "mapping_paused", message: "This form is paused." });
+  // (`mapping_paused` is the public error code from before inboxes were inboxes; sites may already check for it.)
+  if (inbox.status === "paused") return withCors({ status: 403, code: "mapping_paused", message: "This form is paused." });
 
-  // 3) Per-mapping rate limit.
-  const rl = await hit(env, `rl:${mapping.id}:${identity}`, mapping.rate_limit_window);
-  if (rl.count > mapping.rate_limit_max) {
+  // 3) Per-inbox rate limit.
+  const rl = await hit(env, `rl:${inbox.id}:${identity}`, inbox.rate_limit_window);
+  if (rl.count > inbox.rate_limit_max) {
     return withCors({ status: 429, code: "rate_limited", message: "Too many submissions, try again later", headers: { "Retry-After": String(rl.resetIn) } });
   }
 
@@ -174,7 +174,7 @@ ingest.post("/send/:slug", async (c) => {
     throw e;
   }
 
-  // Control fields never reach the email.
+  // Control fields are never stored or forwarded.
   const take = (name: string): string => {
     const i = fields.findIndex(([k]) => k.toLowerCase() === name.toLowerCase());
     if (i < 0) return "";
@@ -184,55 +184,54 @@ ingest.post("/send/:slug", async (c) => {
   };
   const turnstileToken = take("cf-turnstile-response");
   const redirectRaw = take("_redirect");
-  const honeypotValue = mapping.honeypot_field ? take(mapping.honeypot_field) : "";
+  const honeypotValue = inbox.honeypot_field ? take(inbox.honeypot_field) : "";
 
   let redirect: string | null = null;
-  if (redirectRaw && mapping.mode === "browser") {
+  if (redirectRaw && inbox.mode === "browser") {
     try {
       const u = new URL(redirectRaw);
-      if (originAllowed(u.origin, mapping.allowed_origins)) redirect = u.toString();
+      if (originAllowed(u.origin, inbox.allowed_origins)) redirect = u.toString();
     } catch {
       /* ignore bad redirect */
     }
   }
   const success = (data: Record<string, unknown>) => withCors({ status: 200, data, redirect });
 
-  // 5) Honeypot: look successful to the bot, record it, send nothing.
+  // 5) Honeypot: look successful to the bot, keep it in Spam, forward nothing.
   if (honeypotValue) {
-    await recordMessage(env, { mapping, status: "honeypot", fields: [...fields, [mapping.honeypot_field, honeypotValue.slice(0, 200)]], meta, error: { code: "honeypot", message: "Honeypot field was filled" } });
+    await recordMessage(env, { inbox, status: "honeypot", fields: [...fields, [inbox.honeypot_field, honeypotValue.slice(0, 200)]], meta, error: { code: "honeypot", message: "Honeypot field was filled" } });
     return success({ id: crypto.randomUUID() });
   }
 
-  // 6) Turnstile (browser mappings with a secret configured).
-  if (mapping.mode === "browser" && mapping._turnstile_secret) {
-    if (!(await verifyTurnstile(mapping._turnstile_secret, turnstileToken, ip))) {
+  // 6) Turnstile (browser inboxes with a secret configured).
+  if (inbox.mode === "browser" && inbox._turnstile_secret) {
+    if (!(await verifyTurnstile(inbox._turnstile_secret, turnstileToken, ip))) {
       return withCors({ status: 403, code: "captcha_failed", message: "Human verification failed" });
     }
   }
 
   // 7) Filters.
-  const filtered = applyFilters(fields, mapping.filters, { ip, replyToField: mapping.reply_to_field });
+  const filtered = applyFilters(fields, inbox.filters, { ip, replyToField: inbox.reply_to_field });
   if (!filtered.ok) {
-    await recordMessage(env, { mapping, status: "filtered", fields, meta, error: { code: filtered.code, message: filtered.message } });
+    await recordMessage(env, { inbox, status: "filtered", fields, meta, error: { code: filtered.code, message: filtered.message } });
     return withCors({ status: 422, code: filtered.code, message: filtered.message });
   }
 
-  // 8) Daily cap protects the receiver's inbox from floods that slip past the other checks.
-  if (mapping.daily_limit > 0) {
-    const day = await hit(env, `day:${mapping.id}`, 86400);
-    if (day.count > mapping.daily_limit) {
+  // 8) Daily cap keeps floods that slip past the other checks from filling the inbox (and the forwarding addresses).
+  if (inbox.daily_limit > 0) {
+    const day = await hit(env, `day:${inbox.id}`, 86400);
+    if (day.count > inbox.daily_limit) {
       return withCors({ status: 429, code: "daily_limit", message: "Daily submission limit reached", headers: { "Retry-After": String(day.resetIn) } });
     }
   }
 
-  // 9) Deliver + record.
-  const out = await deliverSubmission(env, mapping, filtered.fields, meta);
-  if (out.status === "failed") {
-    const hint = out.error ? ERROR_HINTS[out.error.code] : undefined;
-    console.error("delivery failed", mapping.slug, out.error?.code, hint ?? "");
-    return withCors({ status: 502, code: "delivery_failed", message: "The message could not be delivered. The site owner has been notified in their dashboard." });
-  }
-  return success({ id: out.recordId });
+  // 9) Store it. That is what the sender is told about: once it's in the inbox, the message is safe.
+  const stored = await storeSubmission(env, inbox, filtered.fields, meta);
+
+  // 10) Optional email forwarding happens after the response. A failure is recorded on the message (and shown in the
+  // dashboard), never turned into an error for the visitor who already got through.
+  if (canForward(inbox)) c.executionCtx.waitUntil(forwardSubmission(env, inbox, stored.id, stored.composed));
+  return success({ id: stored.id });
 });
 
 ingest.all("/send/:slug", (c) => reply(c, { status: 405, code: "method_not_allowed", message: "Use POST", headers: { Allow: "POST, OPTIONS" } }));

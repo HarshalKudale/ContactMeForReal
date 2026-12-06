@@ -33,7 +33,7 @@ export default function Login() {
         <form onSubmit={submit}>
           <CardHeader>
             <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Mail className="size-5" /></div>
-            <CardTitle>ContactMeForReal</CardTitle>
+            <CardTitle>MailLess</CardTitle>
             <CardDescription>Enter your password.</CardDescription>
           </CardHeader>
           <CardContent className="mt-4">

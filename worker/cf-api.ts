@@ -1,8 +1,8 @@
 import type { Env } from "./env";
-import type { DestinationAddress, OnboardedDomain, SendingDnsRecord, SendingDomain } from "../shared/types";
+import type { DestinationAddress, OnboardedDomain, SendingDnsRecord, SendingDomain, WorkersPlan } from "../shared/types";
 import { seal, unseal } from "./secret-box";
 
-const API = "https://api.cloudflare.com/client/v4";
+const DEFAULT_API = "https://api.cloudflare.com/client/v4";
 
 export class CfApiError extends Error {
   constructor(
@@ -141,7 +141,7 @@ export async function inspectToken(env: Env, token: string, accountId?: string):
     try {
       addresses = await listDestinations(probe);
     } catch (e) {
-      if (isAuthError(e)) throw new TokenCheckError("routing", "This token can't manage inboxes.");
+      if (isAuthError(e)) throw new TokenCheckError("routing", "This token can't manage verified addresses.");
       throw e;
     }
     let sending_readable = false;
@@ -160,7 +160,7 @@ export async function inspectToken(env: Env, token: string, accountId?: string):
 async function cf<T>(env: Env, path: string, init?: RequestInit): Promise<CfEnvelope<T>> {
   const { token } = await resolveToken(env);
   if (!token) throw new CfApiError("No Cloudflare API token connected. Connect your account in Settings.", 400);
-  const res = await fetch(API + path, {
+  const res = await fetch((env.CF_API_BASE?.trim() || DEFAULT_API) + path, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
@@ -320,6 +320,48 @@ export async function onboardSendingDomain(env: Env, domain: string): Promise<On
   return { name: created.result.name?.replace(/^\*\./, "") || name, zone: zone.name, enabled: created.result.enabled, records };
 }
 
+interface RawSubscription {
+  state?: string;
+  rate_plan?: { id?: string; public_name?: string; externally_managed?: boolean };
+  product?: { name?: string };
+}
+
+/**
+ * Reads the account's subscription list and says whether it includes a paid Workers plan. Cloudflare doesn't document a
+ * "which Workers plan am I on" call, so this is a best-effort reading of `GET /accounts/:id/subscriptions`: it
+ * looks for an active subscription whose plan or product is a paid Workers one. `null` means "can't tell"
+ * (token without permission, unexpected shape); nothing here is ever required to send mail, since the dashboard
+ * setting overrides it.
+ */
+export function readWorkersPlan(subscriptions: unknown): WorkersPlan | null {
+  if (!Array.isArray(subscriptions)) return null;
+  for (const raw of subscriptions as RawSubscription[]) {
+    const label = `${raw?.rate_plan?.id ?? ""} ${raw?.rate_plan?.public_name ?? ""} ${raw?.product?.name ?? ""}`;
+    const active = /^(paid|provisioned|trial)$/i.test(raw?.state ?? "");
+    if (active && /workers/i.test(label) && /paid|standard|bundled|unbound/i.test(label) && !/free/i.test(label)) return "paid";
+  }
+  return "free";
+}
+
+let planCache: { at: number; plan: WorkersPlan | null } | null = null;
+
+/** What Cloudflare says about the connected account's Workers plan, or `null` when there's no token or it can't tell. Cached for 10 minutes. */
+export async function detectWorkersPlan(env: Env): Promise<WorkersPlan | null> {
+  if (planCache && Date.now() - planCache.at < 600_000) return planCache.plan;
+  let plan: WorkersPlan | null = null;
+  try {
+    if (await tokenConfigured(env)) {
+      const account = await resolveAccount(env);
+      const r = await cf<unknown>(env, `/accounts/${account.id}/subscriptions`);
+      plan = readWorkersPlan(r.result);
+    }
+  } catch {
+    plan = null; // typically a token without billing access: fall back to the manual setting
+  }
+  planCache = { at: Date.now(), plan };
+  return plan;
+}
+
 export async function listZoneNames(env: Env): Promise<string[]> {
   return (await listZones(env)).map((z) => z.name);
 }
@@ -329,4 +371,5 @@ export function bustCaches(): void {
   domainsCache = null;
   accountCache = null;
   tokenCache = null;
+  planCache = null;
 }

@@ -31,8 +31,8 @@ export function senderDomainFromSite(input: string): string {
   return host;
 }
 
-/** Short "where is this form used" label, shown next to the name so forms are easy to tell apart. */
-export function formSource(m: { mode: "server" | "browser"; allowed_origins: string[] }): string {
+/** Short "where does this inbox get its messages from" label, shown next to the name so inboxes are easy to tell apart. */
+export function inboxSource(m: { mode: "server" | "browser"; allowed_origins: string[] }): string {
   if (m.mode === "server") return "Your server";
   const host = (m.allowed_origins[0] ?? "").replace(/^https?:\/\//, "").replace(/^www\./, "");
   return host || "No website set";

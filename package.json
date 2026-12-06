@@ -1,7 +1,7 @@
 {
   "name": "contactmeforreal",
   "version": "0.1.0",
-  "description": "Self-hosted contact-form → verified-inbox relay for Cloudflare Workers. D1 storage, per-mapping security, analytics dashboard.",
+  "description": "MailLess: a self-hosted inbox for your contact forms on Cloudflare Workers. D1 storage, a mail-style dashboard, optional email copies.",
   "private": true,
   "type": "module",
   "license": "MIT",
