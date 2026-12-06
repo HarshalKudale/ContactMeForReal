@@ -270,8 +270,6 @@ admin.post("/mappings", async (c) => {
     if (e instanceof ValidationError) return err(c, 400, "validation", e.message, e.field);
     throw e;
   }
-  const exists = await c.env.DB.prepare("SELECT 1 FROM mappings WHERE slug = ?").bind(input.slug).first();
-  if (exists) return err(c, 409, "slug_taken", "A mapping with this slug already exists", "slug");
   if (!(await consumeTest(c.env, body?.test_id, input.sender_email, input.receiver_email))) {
     return err(c, 400, "unconfirmed", "Send a test email to the receiver and enter the confirmation code before saving.");
   }
@@ -313,10 +311,6 @@ admin.patch("/mappings/:id", async (c) => {
   } catch (e) {
     if (e instanceof ValidationError) return err(c, 400, "validation", e.message, e.field);
     throw e;
-  }
-  if (input.slug !== existing.slug) {
-    const taken = await c.env.DB.prepare("SELECT 1 FROM mappings WHERE slug = ? AND id != ?").bind(input.slug, existing.id).first();
-    if (taken) return err(c, 409, "slug_taken", "A mapping with this slug already exists", "slug");
   }
   const targetChanged = input.sender_email !== existing.sender_email || input.receiver_email !== existing.receiver_email;
   if (targetChanged && !(await consumeTest(c.env, body?.test_id, input.sender_email, input.receiver_email))) {

@@ -14,8 +14,8 @@ import { DeliveryTest } from "@/components/delivery-test";
 import { IntegrationGuide } from "@/components/integration-guide";
 import { CopyButton } from "@/components/copy-button";
 import { Timeline } from "@/components/timeline";
-import { ModeField, SenderSection, draftToBody, emptyDraft, senderEmail, slugify, type Draft } from "@/components/mapping-form";
-import { api, ApiError, useInstance, useApiMutation } from "@/lib/api";
+import { ModeField, SenderSection, draftToBody, emptyDraft, senderEmail, type Draft } from "@/components/mapping-form";
+import { api, useInstance, useApiMutation } from "@/lib/api";
 import { originsFromSite, senderDomainFromSite } from "@/lib/site";
 import type { Mapping } from "@shared/types";
 
@@ -34,7 +34,6 @@ function validate(step: number, d: Draft, site: string): string | null {
   switch (steps[step].id) {
     case "form":
       if (!d.name.trim()) return "Give it a name";
-      if (!d.slug) return "Use letters or numbers in the name";
       if (d.mode === "browser" && originsFromSite(site).length === 0) return "Enter your website, e.g. example.com";
       return null;
     case "sender":
@@ -46,7 +45,7 @@ function validate(step: number, d: Draft, site: string): string | null {
   }
 }
 
-const initialDraft = (): Draft => ({ ...emptyDraft(), name: "Contact form", slug: "contact-form" });
+const initialDraft = (): Draft => ({ ...emptyDraft(), name: "Contact form" });
 
 export default function MappingWizard() {
   const [params] = useSearchParams();
@@ -77,24 +76,13 @@ export default function MappingWizard() {
   const err = validate(step, d, site);
   const sender = useMemo(() => senderEmail(d), [d]);
   const baseUrl = instance?.instance.base_url ?? location.origin;
-  const current = done ? steps.length - 1 : step;
+  const current = done ? steps.length : step;
 
   const save = async () => {
-    // The address slug is hidden here, so a second form with the same name gets contact-form-2, -3, …
-    const base = draftToBody(d);
-    const root = base.slug || "form";
     try {
-      for (let n = 1; ; n++) {
-        const slug = n === 1 ? root : `${root.slice(0, 44)}-${n}`;
-        try {
-          const r = await create.mutateAsync({ ...base, slug, test_id: testId });
-          setDone({ mapping: r.mapping, apiKey: r.api_key });
-          await qc.invalidateQueries({ queryKey: ["mappings"] });
-          return;
-        } catch (e) {
-          if ((e as ApiError).code !== "slug_taken" || n >= 25) throw e;
-        }
-      }
+      const r = await create.mutateAsync({ ...draftToBody(d), test_id: testId });
+      setDone({ mapping: r.mapping, apiKey: r.api_key });
+      await qc.invalidateQueries({ queryKey: ["mappings"] });
     } catch (e) { toast.error((e as Error).message); }
   };
 
@@ -129,7 +117,7 @@ export default function MappingWizard() {
                 <FieldGroup>
                   <Field>
                     <FieldLabel htmlFor="name">Name</FieldLabel>
-                    <Input id="name" value={d.name} onChange={(e) => set({ name: e.target.value, slug: slugify(e.target.value) })} />
+                    <Input id="name" value={d.name} onChange={(e) => set({ name: e.target.value })} />
                   </Field>
                   <ModeField d={d} set={set} />
                   {d.mode === "browser" && (

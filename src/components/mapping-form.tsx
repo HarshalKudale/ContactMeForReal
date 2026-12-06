@@ -14,7 +14,7 @@ import { DEFAULT_FILTERS, type Filters, type Mapping, type MappingMode } from "@
 import { cn } from "@/lib/utils";
 
 export interface Draft {
-  name: string; slug: string; description: string; mode: MappingMode;
+  name: string; description: string; mode: MappingMode;
   sender_local: string; sender_domain: string; sender_name: string;
   receiver_email: string;
   subject_template: string; reply_to_field: string;
@@ -24,7 +24,7 @@ export interface Draft {
 }
 
 export const emptyDraft = (): Draft => ({
-  name: "", slug: "", description: "", mode: "browser",
+  name: "", description: "", mode: "browser",
   sender_local: "contact", sender_domain: "", sender_name: "",
   receiver_email: "",
   subject_template: "[{{mapping}}] New message from {{name}}", reply_to_field: "email",
@@ -36,7 +36,7 @@ export const emptyDraft = (): Draft => ({
 export function mappingToDraft(m: Mapping): Draft {
   const [local, ...rest] = m.sender_email.split("@");
   return {
-    name: m.name, slug: m.slug, description: m.description, mode: m.mode,
+    name: m.name, description: m.description, mode: m.mode,
     sender_local: local, sender_domain: rest.join("@"), sender_name: m.sender_name,
     receiver_email: m.receiver_email, subject_template: m.subject_template, reply_to_field: m.reply_to_field,
     allowed_origins: m.allowed_origins, honeypot_field: m.honeypot_field, turnstile_secret: m.turnstile_secret,
@@ -49,7 +49,7 @@ export const senderEmail = (d: Draft) => `${d.sender_local.trim().toLowerCase()}
 
 export function draftToBody(d: Draft) {
   return {
-    name: d.name.trim(), slug: d.slug.trim(), description: d.description.trim(), mode: d.mode,
+    name: d.name.trim(), description: d.description.trim(), mode: d.mode,
     sender_email: senderEmail(d), sender_name: d.sender_name.trim(), receiver_email: d.receiver_email.trim().toLowerCase(),
     subject_template: d.subject_template, reply_to_field: d.reply_to_field.trim(),
     allowed_origins: d.mode === "browser" ? d.allowed_origins : [],
@@ -61,7 +61,6 @@ export function draftToBody(d: Draft) {
   };
 }
 
-export const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 
 type SectionProps = { d: Draft; set: (patch: Partial<Draft>) => void };
 
@@ -87,20 +86,12 @@ export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean 
   );
 }
 
-export function BasicsSection({ d, set, slugLocked, modeLocked }: SectionProps & { slugLocked?: boolean; modeLocked?: boolean }) {
+export function BasicsSection({ d, set, modeLocked }: SectionProps & { modeLocked?: boolean }) {
   return (
     <FieldGroup>
       <Field>
         <FieldLabel htmlFor="name">Name</FieldLabel>
-        <Input id="name" placeholder="Website contact form" value={d.name} onChange={(e) => set({ name: e.target.value, ...(slugLocked ? {} : { slug: slugify(e.target.value) }) })} />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="slug">Form ID</FieldLabel>
-        <InputGroup>
-          <InputGroupAddon><InputGroupText>/v1/send/</InputGroupText></InputGroupAddon>
-          <InputGroupInput id="slug" value={d.slug} onChange={(e) => set({ slug: slugify(e.target.value) })} />
-        </InputGroup>
-        <FieldDescription>Part of your form's web address. Changing it breaks existing forms.</FieldDescription>
+        <Input id="name" placeholder="Website contact form" value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </Field>
       <Field>
         <FieldLabel htmlFor="description">Description <span className="text-muted-foreground">(optional)</span></FieldLabel>

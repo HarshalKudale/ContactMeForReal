@@ -157,7 +157,6 @@ export class ValidationError extends Error {
   }
 }
 
-const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 function str(v: unknown, field: string, max: number, required = false): string {
   if (v === undefined || v === null) {
@@ -186,8 +185,9 @@ export function parseMappingInput(body: unknown, existing?: InternalMapping): Ma
   const b = body as Record<string, unknown>;
   const pick = <T>(key: string, fallback: T): unknown => (b[key] !== undefined ? b[key] : fallback);
 
-  const slug = str(pick("slug", existing?.slug), "slug", 48, true).toLowerCase();
-  if (!SLUG_RE.test(slug)) throw new ValidationError("slug may only contain lowercase letters, numbers and dashes", "slug");
+  // The public address (/v1/send/<slug>) is a random UUID made once at creation. It is never read from the request,
+  // so it can't be edited, guessed from the name, or collide with another form.
+  const slug = existing?.slug ?? crypto.randomUUID();
   const name = str(pick("name", existing?.name), "name", 80, true);
   const description = str(pick("description", existing?.description ?? ""), "description", 300);
   const mode = pick("mode", existing?.mode);
