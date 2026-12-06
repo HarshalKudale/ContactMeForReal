@@ -56,6 +56,31 @@ service, no third party and no SaaS in the middle.
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid — this template deliberately only ever sends to the receiver you confirmed.
 
+## Updating
+
+The Deploy button copies this project into **your own GitHub account** as a new repository. That copy has no link back to this one, so it doesn't update itself. To get the latest version, run one command in your copy. Your forms, messages and settings live in your database and are not touched.
+
+```
+git clone https://github.com/<you>/<your-copy>      # once
+cd <your-copy>
+npm run update
+```
+
+It downloads the latest version, lays it over your files, and keeps your Worker name and database. Then review and publish:
+
+```
+git diff
+git add -A && git commit -m "Update ContactMeForReal" && git push
+```
+
+Pushing rebuilds your Worker, usually within a minute.
+
+- **First time on an older copy:** if `npm run update` says the command doesn't exist, run this once instead, from your project folder: `curl -fsSL https://raw.githubusercontent.com/HarshalKudale/ContactMeForReal/main/scripts/update.mjs | node -`
+- **See what would change first:** `npm run update -- --dry-run`
+- **Your own edits:** files from the template are replaced by the latest version, and files that no longer exist upstream are removed. `git diff` shows exactly what changed, and `git checkout -- <file>` puts a file back. Keep customisations small, or in files the template doesn't have.
+- **What it never touches:** `.github/`, `.dev.vars`, `node_modules`, and your Worker name and database in `wrangler.jsonc`.
+- **Needs** git and Node 20 or newer, the same as local development.
+
 ## Calling a mapping
 
 A mapping is either **browser** (public form) or **server** (your backend). Pick per mapping.
