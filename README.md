@@ -39,11 +39,12 @@ service, no third party and no SaaS in the middle.
 
    That is the only input. Everything else is set up from the dashboard (retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
-2. Open your Worker URL and sign in. The **Setup** page walks you through the rest and detects each step from your Cloudflare account:
-   1. **Connect Cloudflare** (optional but recommended): create an API token at *My Profile → API Tokens* with **Account › Email Routing Addresses › Edit**, **Zone › Zone › Read** and **Zone › Email Sending › Read**, and paste it in. It's checked against Cloudflare and stored in the Worker's D1 database. Without it you type domains and addresses by hand. (Advanced: a `CF_API_TOKEN` Worker secret works too and takes precedence.)
-   2. **Onboard a sending domain** (once, in Cloudflare): *Compute → Email Service → Email Sending → Onboard Domain*. The page shows it as done once it's active.
-   3. **Verify a receiving inbox**: add it right on the Setup page — Cloudflare emails a link to click.
-   4. **Create your first mapping** with the wizard.
+2. Open your Worker URL and sign in. The **Setup** page lists what to do once in Cloudflare and then walks you through your first mapping:
+   1. **Onboard a sending domain**: *Compute → Email Service → Email Sending → Onboard Domain*.
+   2. **Verify the inbox that receives messages**: *Email Service → Email Routing → Destination addresses*, then click the link Cloudflare emails you.
+   3. **Create your first mapping** with the wizard. It proves sender and receiver work by emailing you a 6-digit code.
+
+   Optional: **Autofill from your Cloudflare account** (Setup page or *Settings*). Cloudflare doesn't document a one-click sign-in for self-hosted apps, so this takes an API token you create at *My Profile → API Tokens* (**Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read**). It's checked against Cloudflare and stored in the Worker's D1 database. With it, the dashboard detects your domains and inboxes and can add inboxes for you; without it you type them. (A `CF_API_TOKEN` Worker secret works too and takes precedence.)
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid — this template deliberately only ever sends to the receiver you confirmed.
 

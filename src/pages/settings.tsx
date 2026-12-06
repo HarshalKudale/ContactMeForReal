@@ -62,7 +62,7 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
         <Card className="lg:col-span-2">
-          <CardHeader><CardTitle className="text-base">Cloudflare connection</CardTitle><CardDescription>Used to list your verified addresses and sending domains.</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-base">Cloudflare autofill <span className="font-normal text-muted-foreground">(optional)</span></CardTitle><CardDescription>Lets the dashboard list your sending domains and verified inboxes. Everything works without it.</CardDescription></CardHeader>
           <CardContent>
             <Row label="API token">{i.cloudflare.token_configured ? <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="size-4" />connected{i.cloudflare.token_source === "env" ? " (Worker secret)" : ""}</span> : <span className="inline-flex items-center gap-1 text-amber-600"><XCircle className="size-4" />not connected</span>}</Row>
             <Row label="Account">{i.cloudflare.account_id ? <span className="font-mono text-xs">{i.cloudflare.account_name ? `${i.cloudflare.account_name} · ` : ""}{i.cloudflare.account_id}</span> : "—"}</Row>

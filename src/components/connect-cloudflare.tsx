@@ -29,13 +29,14 @@ export function ConnectCloudflare({ source }: { source: "env" | "dashboard" | nu
       e.preventDefault();
       try { await connect.mutateAsync(token.trim()); setToken(""); toast.success("Cloudflare connected"); } catch (err) { toast.error((err as Error).message); }
     }}>
-      <div className="flex items-center gap-1 text-amber-600"><ShieldAlert className="size-4" /> Not connected. You can still create mappings, but you'd have to type addresses and domains by hand.</div>
+      <div className="flex items-center gap-1 text-muted-foreground"><ShieldAlert className="size-4" /> Not connected. Everything works without it; you just type domains and addresses yourself.</div>
+      <p className="text-xs text-muted-foreground">Cloudflare doesn't document a one-click sign-in for self-hosted apps, so this uses an API token you create yourself.</p>
       <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
         <li>
           <a className="inline-flex items-center gap-1 underline" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">Create an API token <ExternalLink className="size-3" /></a>
           {" "}(<i>Create Custom Token</i>) with <b>Account › Email Routing Addresses › Edit</b>, <b>Zone › Zone › Read</b> and <b>Zone › Email Sending › Read</b> (all zones).
         </li>
-        <li>Paste it here. It's checked against Cloudflare, then stored in this Worker's D1 database. It's never sent back to the browser.</li>
+        <li>Paste it here. It's checked against Cloudflare, then stored in this Worker's D1 database and never sent back to the browser.</li>
       </ol>
       <div className="flex max-w-xl gap-2">
         <Input type="password" autoComplete="off" spellCheck={false} placeholder="Cloudflare API token" value={token} onChange={(e) => setToken(e.target.value)} required />
