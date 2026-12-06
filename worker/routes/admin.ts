@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord } from "../../shared/types";
 import { VERSION } from "../env";
@@ -104,11 +104,10 @@ admin.put("/settings", async (c) => {
 
 function cfError(c: Parameters<typeof err>[0], e: unknown) {
   if (e instanceof CfApiError) {
-    const hint =
-      e.status === 403 || e.status === 401
-        ? "The API token is missing a permission or is invalid. It needs Account › Email Routing Addresses › Edit, Zone › Zone › Read and Zone › Email Sending › Read."
-        : e.message;
-    return err(c, e.status === 401 || e.status === 403 ? 502 : 502, "cloudflare_api", `${e.message}${e.status === 401 || e.status === 403 ? ` — ${hint}` : ""}`);
+    if (e.status === 401 || e.status === 403) {
+      return err(c, 502, "cloudflare_api", "Cloudflare refused the request. The token may have been deleted or is missing a permission. Reconnect to fix it.");
+    }
+    return err(c, 502, "cloudflare_api", e.message);
   }
   return err(c, 500, "internal", e instanceof Error ? e.message : "Unexpected error");
 }
@@ -157,8 +156,13 @@ admin.get("/cloudflare/domains", async (c) => {
 });
 
 // Connect / disconnect the Cloudflare account from the dashboard (instead of a deploy-time secret).
-admin.put("/cloudflare/token", async (c) => {
-  if ((await cfApi.tokenSource(c.env)) === "env") {
+/**
+ * Validates a candidate token against Cloudflare: is it accepted, can it see domains, can it manage inboxes.
+ * `save` stores it (encrypted) only after every check passes. The server re-validates on save rather than trusting
+ * that the client ran the check first.
+ */
+async function handleToken(c: Context<{ Bindings: Env }>, save: boolean) {
+  if (save && (await cfApi.tokenSource(c.env)) === "env") {
     return err(c, 409, "token_from_secret", "A CF_API_TOKEN secret is set on this Worker and takes precedence. Remove it first to manage the token here.");
   }
   const body = (await c.req.json().catch(() => null)) as { token?: unknown; account_id?: unknown } | null;
@@ -167,7 +171,14 @@ admin.put("/cloudflare/token", async (c) => {
   if (token.length < 20 || token.length > 200 || /\s/.test(token)) return err(c, 400, "invalid_token", "That doesn't look like a complete token. Copy it again.", "token");
   try {
     const found = await cfApi.inspectToken(c.env, token, accountId);
-    await cfApi.saveToken(c.env, token, found.account.id);
+    if (save) {
+      try {
+        await cfApi.saveToken(c.env, token, found.account.id);
+      } catch (e) {
+        console.error("saving the token failed", e);
+        return err(c, 500, "save_failed", "We couldn't store the token securely. Check that ADMIN_PASSWORD is set on this Worker.");
+      }
+    }
     return c.json({ ok: true, ...found });
   } catch (e) {
     if (e instanceof cfApi.TokenCheckError) {
@@ -180,7 +191,10 @@ admin.put("/cloudflare/token", async (c) => {
     }
     return cfError(c, e);
   }
-});
+}
+
+admin.post("/cloudflare/token/check", (c) => handleToken(c, false));
+admin.put("/cloudflare/token", (c) => handleToken(c, true));
 
 admin.delete("/cloudflare/token", async (c) => {
   if ((await cfApi.tokenSource(c.env)) === "env") return err(c, 409, "token_from_secret", "The token comes from a Worker secret; remove it with `wrangler secret delete CF_API_TOKEN`.");

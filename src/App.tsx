@@ -43,14 +43,15 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/" replace />} />
+      {/* Full-screen onboarding pages: no dashboard chrome. */}
+      <Route path="/connect" element={<ConnectPage />} />
+      <Route path="/mappings/new" element={<MappingWizard />} />
       <Route element={<AppShell />}>
         <Route path="/" element={<FirstRunGate><Overview /></FirstRunGate>} />
         <Route path="/mappings" element={<Mappings />} />
-        <Route path="/mappings/new" element={<MappingWizard />} />
         <Route path="/mappings/:id" element={<MappingDetail />} />
         <Route path="/messages" element={<Messages />} />
         <Route path="/addresses" element={<Addresses />} />
-        <Route path="/connect" element={<ConnectPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

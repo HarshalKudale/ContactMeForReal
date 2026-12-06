@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Loader2, PlugZap } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Globe, Loader2, MailCheck, PlugZap, Send, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Timeline } from "@/components/timeline";
-import { api, ApiError, useApiMutation, useInstance } from "@/lib/api";
+import { OnboardingShell, PageHeading } from "@/components/onboarding-shell";
+import { api, ApiError, useInstance, useMappings } from "@/lib/api";
 import { TOKEN_PERMISSIONS, tokenLink } from "@/lib/cloudflare-link";
 import { cn } from "@/lib/utils";
 
@@ -13,138 +13,289 @@ export const SKIP_KEY = "cmfr_skip_connect";
 
 const steps = [
   { id: "create", title: "Create a token", hint: "One click on Cloudflare" },
-  { id: "paste", title: "Paste it here", hint: "Shown once by Cloudflare" },
-  { id: "done", title: "Connected", hint: "Domains and inboxes found" },
+  { id: "paste", title: "Paste it", hint: "Cloudflare shows it once" },
+  { id: "connect", title: "Connect", hint: "We check and save it" },
 ] as const;
 
-interface Found { account: { name: string | null }; domains: number; addresses: number; verified: number }
-interface Problem { message: string; field?: string; accounts?: { id: string; name: string | null }[] }
+/** Every row below is a real request. This only keeps a very fast answer on screen long enough to read. */
+const MIN_ROW_MS = 500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function timed<T>(call: Promise<T>): Promise<T> {
+  const start = Date.now();
+  try {
+    return await call;
+  } finally {
+    const left = MIN_ROW_MS - (Date.now() - start);
+    if (left > 0) await sleep(left);
+  }
+}
 
-/** Manual fallback: shown only when a pasted token turns out to lack a permission. `flag` marks the missing one. */
+type RowId = "check" | "save" | "domains" | "inboxes";
+type Status = "pending" | "active" | "done" | "error";
+const ROWS: { id: RowId; active: string; done: string }[] = [
+  { id: "check", active: "Checking your token", done: "Token accepted" },
+  { id: "save", active: "Saving it securely", done: "Saved and encrypted" },
+  { id: "domains", active: "Getting your domains", done: "Domains found" },
+  { id: "inboxes", active: "Getting your verified inboxes", done: "Inboxes found" },
+];
+const ORDER: RowId[] = ["check", "save", "domains", "inboxes"];
+const idle = (): Record<RowId, { status: Status; detail?: ReactNode }> => ({ check: { status: "pending" }, save: { status: "pending" }, domains: { status: "pending" }, inboxes: { status: "pending" } });
+
+interface Failure { row: RowId; message: string; field?: string; accounts?: { id: string; name: string | null }[] }
+interface CheckResult { account: { id: string; name: string | null } }
+interface DomainsResult { zones: string[]; configured: boolean }
+interface InboxesResult { addresses: { email: string; verified: boolean }[]; configured: boolean }
+
+const PERM_ICONS = [Globe, MailCheck, Send];
+
+/** Manual fallback: shown only when a pasted token lacks a permission. `flag` marks the missing one. */
 function Permissions({ flag }: { flag?: "zone" | "routing" }) {
   const rows = [
-    { id: "routing", scope: "Account", item: "Email Routing Addresses", level: "Edit", where: "Your account" },
-    { id: "zone", scope: "Zone", item: "Zone", level: "Read", where: "All zones" },
+    { id: "routing", label: "Account · Email Routing Addresses · Edit", where: "Your account" },
+    { id: "zone", label: "Zone · Zone · Read", where: "All zones" },
   ] as const;
   return (
     <div className="space-y-2">
       {rows.map((r) => (
-        <div key={r.id} className={cn("flex flex-wrap items-center gap-1.5 rounded-lg border p-3 text-sm", flag === r.id && "border-destructive bg-destructive/5")}>
-          {[r.scope, r.item, r.level].map((t, k) => <span key={k} className="rounded-md border bg-muted px-2 py-0.5 font-medium">{t}</span>)}
-          <span className="px-1 text-muted-foreground">for</span>
-          <span className="rounded-md border bg-muted px-2 py-0.5 font-medium">{r.where}</span>
-          {flag === r.id && <span className="ml-1 text-xs text-destructive">← add this</span>}
+        <div key={r.id} className={cn("flex items-center justify-between gap-3 rounded-lg border bg-background p-3 text-sm", flag === r.id && "border-destructive")}>
+          <span className="font-medium">{r.label}</span>
+          <span className="text-xs text-muted-foreground">{r.where}{flag === r.id && <b className="ml-2 text-destructive">add this</b>}</span>
         </div>
       ))}
     </div>
   );
 }
 
+function RowIcon({ status }: { status: Status }) {
+  if (status === "active") return <Loader2 className="size-5 shrink-0 animate-spin text-primary" />;
+  if (status === "done") return <CheckCircle2 className="size-5 animate-in zoom-in-50 text-emerald-500 duration-300" />;
+  if (status === "error") return <AlertTriangle className="size-5 animate-in zoom-in-50 text-destructive duration-300" />;
+  return <span className="block size-5 shrink-0 rounded-full border-2 border-muted-foreground/25" />;
+}
+
+function Chips({ items, max = 4 }: { items: string[]; max?: number }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {items.slice(0, max).map((x) => <span key={x} className="rounded-md border bg-muted px-2 py-0.5 text-xs font-medium">{x}</span>)}
+      {items.length > max && <span className="px-1 py-0.5 text-xs text-muted-foreground">+{items.length - max} more</span>}
+    </div>
+  );
+}
+
 export default function ConnectPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const { data: instance } = useInstance();
-  const [step, setStep] = useState(0);
-  const [token, setToken] = useState("");
-  const [found, setFound] = useState<Found | null>(null);
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const connect = useApiMutation((v: { token: string; account_id?: string }) => api<Found & { ok: boolean }>("/cloudflare/token", { method: "PUT", body: v }), [["instance"], ["destinations"], ["domains"]]);
+  const { data: forms } = useMappings();
+  const firstRun = (forms?.mappings.length ?? 0) === 0;
   const cf = instance?.instance.cloudflare;
-  const alreadyConnected = cf?.token_configured && !found;
 
-  const submit = async (account_id?: string) => {
-    setProblem(null);
-    try {
-      const r = await connect.mutateAsync({ token: token.trim(), account_id });
-      setFound(r); setToken(""); setStep(2);
-    } catch (e) {
-      const ae = e as ApiError;
-      setProblem({ message: ae.message, field: ae.field, accounts: ae.data?.accounts });
-    }
+  // "auto" shows the already-connected screen; any action here moves to the guided flow.
+  const [phase, setPhase] = useState<"auto" | "flow">("auto");
+  const [page, setPage] = useState(0);
+  const [token, setToken] = useState("");
+  const [rows, setRows] = useState(idle);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [finished, setFinished] = useState(false);
+  const [accountName, setAccountName] = useState<string | null>(null);
+  const accountId = useRef<string | undefined>(undefined);
+  const secret = useRef("");
+  const runId = useRef(0);
+  useEffect(() => () => { runId.current = -1; }, []);
+
+  const goNext = () => navigate(firstRun ? "/mappings/new?first=1" : "/settings");
+  const exit = () => {
+    if (firstRun) localStorage.setItem(SKIP_KEY, "1");
+    goNext();
   };
-  const skip = () => { localStorage.setItem(SKIP_KEY, "1"); navigate("/mappings/new?first=1"); };
-  const flag = problem?.field === "zone" || problem?.field === "routing" ? problem.field : undefined;
+
+  const run = async (from: RowId, chosenAccount?: string) => {
+    const id = ++runId.current;
+    const live = () => runId.current === id;
+    const mark = (row: RowId, status: Status, detail?: ReactNode) => live() && setRows((r) => ({ ...r, [row]: { status, detail } }));
+    const fail = (row: RowId, e: unknown) => {
+      const ae = e as ApiError;
+      mark(row, "error");
+      if (live()) setFailure({ row, message: ae?.message || "Something went wrong. Try again.", field: ae?.field, accounts: ae?.data?.accounts });
+    };
+    setFailure(null);
+    setFinished(false);
+    setRows((r) => {
+      const next = { ...r };
+      for (const row of ORDER.slice(ORDER.indexOf(from))) next[row] = { status: "pending" };
+      return next;
+    });
+    if (chosenAccount) accountId.current = chosenAccount;
+
+    if (from === "check") {
+      mark("check", "active");
+      try {
+        const r = await timed(api<CheckResult>("/cloudflare/token/check", { method: "POST", body: { token: secret.current, account_id: accountId.current } }));
+        accountId.current = r.account.id;
+        if (live()) setAccountName(r.account.name);
+        mark("check", "done", r.account.name ? `Account: ${r.account.name}` : undefined);
+      } catch (e) { return fail("check", e); }
+      from = "save";
+    }
+    if (from === "save") {
+      mark("save", "active");
+      try {
+        await timed(api("/cloudflare/token", { method: "PUT", body: { token: secret.current, account_id: accountId.current } }));
+        secret.current = ""; // the token now lives only in the encrypted store
+        if (live()) setToken("");
+        mark("save", "done", "Locked with your admin password");
+      } catch (e) { return fail("save", e); }
+      from = "domains";
+    }
+    if (from === "domains") {
+      mark("domains", "active");
+      try {
+        const d = await timed(api<DomainsResult>("/cloudflare/domains"));
+        if (!d.configured) throw new ApiError(400, "not_connected", "Cloudflare didn't answer with the saved token. Try again.");
+        mark("domains", "done", <><span>{d.zones.length} {d.zones.length === 1 ? "domain" : "domains"} found</span><Chips items={d.zones} /></>);
+      } catch (e) { return fail("domains", e); }
+      from = "inboxes";
+    }
+    mark("inboxes", "active");
+    try {
+      const i = await timed(api<InboxesResult>("/cloudflare/destinations"));
+      const verified = i.addresses.filter((a) => a.verified).map((a) => a.email);
+      mark("inboxes", "done", verified.length
+        ? <><span>{verified.length} verified {verified.length === 1 ? "inbox" : "inboxes"}</span><Chips items={verified} /></>
+        : "None yet. You'll add one in the next step.");
+    } catch (e) { return fail("inboxes", e); }
+    if (!live()) return;
+    setFinished(true);
+    qc.invalidateQueries({ queryKey: ["instance"] });
+    qc.invalidateQueries({ queryKey: ["domains"] });
+    qc.invalidateQueries({ queryKey: ["destinations"] });
+  };
+
+  const startConnect = () => {
+    secret.current = token.trim();
+    accountId.current = undefined;
+    setPage(2);
+    void run("check");
+  };
+  const backToToken = () => {
+    runId.current++; // abandon anything in flight
+    setFailure(null); setFinished(false); setRows(idle()); setPage(1);
+  };
+
+  if (!instance || !forms) return <div className="grid h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
+
+  const shellProps = {
+    title: "Connect Cloudflare",
+    tagline: "So we can list your domains and inboxes for you.",
+    steps,
+    exit: { label: firstRun ? "Skip for now" : "Close", onClick: exit },
+    note: "Your token is encrypted with your admin password and is never shown again.",
+  } as const;
+
+  // ---- already connected --------------------------------------------------------------------
+  if (phase === "auto" && cf?.token_configured) {
+    return (
+      <OnboardingShell {...shellProps} current={steps.length}
+        footer={<><Button variant="ghost" size="lg" onClick={exit}>Close</Button><div className="flex gap-2"><Button variant="outline" size="lg" onClick={() => { setPhase("flow"); setPage(0); }}>Use a different token</Button><Button size="lg" onClick={goNext}>{firstRun ? "Set up your first form" : "Done"} <ArrowRight /></Button></div></>}>
+        <PageHeading icon={<ShieldCheck className="size-6" />} title="Cloudflare is connected" subtitle={cf.account_name ? `Connected to ${cf.account_name}.` : "Your domains and inboxes are available."} />
+      </OnboardingShell>
+    );
+  }
+
+  // ---- guided flow ---------------------------------------------------------------------------
+  const flag = failure?.field === "zone" || failure?.field === "routing" ? failure.field : undefined;
+  const canRetryHere = failure && !failure.accounts && !flag && failure.row !== "check";
+
+  let footer: ReactNode;
+  if (page === 0) footer = <><span /><Button size="lg" onClick={() => setPage(1)}>I have my token <ArrowRight /></Button></>;
+  else if (page === 1) footer = <><Button variant="ghost" size="lg" onClick={() => setPage(0)}><ArrowLeft /> Back</Button><Button size="lg" onClick={startConnect} disabled={token.trim().length < 20}>Connect <ArrowRight /></Button></>;
+  else if (finished) footer = <><span /><Button size="lg" onClick={goNext}>{firstRun ? "Set up your first form" : "Done"} <ArrowRight /></Button></>;
+  else if (failure && !failure.accounts) footer = <><Button variant="ghost" size="lg" onClick={backToToken}><ArrowLeft /> Paste a different token</Button>{canRetryHere ? <Button size="lg" onClick={() => void run(failure.row)}>Try again</Button> : failure.row === "check" && !flag ? <Button size="lg" onClick={() => void run("check")}>Try again</Button> : <span />}</>;
+  else footer = <><span /><Button size="lg" disabled><Loader2 className="animate-spin" /> Connecting</Button></>;
+
+  const heading = finished ? { title: "You're connected", subtitle: accountName ? `Everything checks out for ${accountName}.` : "Everything checks out." }
+    : failure ? { title: "One thing needs fixing", subtitle: "Nothing is broken. Fix this and try again." }
+      : { title: "Connecting to Cloudflare", subtitle: "This takes a few seconds." };
 
   return (
-    <div className="mx-auto w-full max-w-4xl">
-      <div className="mb-6">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><PlugZap className="size-6 text-primary" /> Connect Cloudflare</h1>
-        <p className="text-sm text-muted-foreground">Takes about a minute. Lets us list your domains and inboxes.</p>
-      </div>
-      <div className="grid items-start gap-6 md:grid-cols-[200px_1fr] md:gap-10">
-        <div className="md:pt-2"><Timeline steps={steps} current={alreadyConnected ? 2 : step} /></div>
+    <OnboardingShell {...shellProps} current={finished ? steps.length : page} footer={footer}>
+      {page === 0 && (
+        <>
+          <PageHeading icon={<PlugZap className="size-6" />} title="Create a Cloudflare token" subtitle="One click. We've filled in the permissions for you." />
+          {cf?.token_unreadable && <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">Your saved token can't be read after the password changed. Create a new one.</div>}
+          <Button asChild size="lg" className="h-12 w-full text-base"><a href={tokenLink()} target="_blank" rel="noreferrer">Create token on Cloudflare <ExternalLink /></a></Button>
+          <ol className="mt-8 space-y-4">
+            {["Click Continue to summary", "Click Create Token", "Copy the token it shows"].map((t, i) => (
+              <li key={t} className="flex items-center gap-3 animate-in fade-in-0 slide-in-from-bottom-2 duration-500 fill-mode-backwards" style={{ animationDelay: `${150 + i * 90}ms` }}>
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{i + 1}</span>
+                <span className="text-base">{t}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-8 space-y-2">
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">The summary should list</div>
+            {TOKEN_PERMISSIONS.map((p, i) => {
+              const Icon = PERM_ICONS[i];
+              return (
+                <div key={p.key} className="flex items-center gap-3 rounded-xl border bg-card p-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{p.label}{"optional" in p && <span className="ml-1.5 text-xs font-normal text-muted-foreground">optional</span>}</span>
+                    <span className="block text-xs text-muted-foreground">{p.scope}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
 
-        <Card className="min-w-0 gap-4 overflow-hidden pb-0">
-          {alreadyConnected ? (
-            <>
-              <CardHeader><CardTitle className="flex items-center gap-2"><CheckCircle2 className="size-5 text-emerald-500" /> Already connected</CardTitle></CardHeader>
-              <CardFooter className="justify-between"><Button asChild variant="ghost"><Link to="/settings"><ArrowLeft /> Settings</Link></Button><Button onClick={() => navigate("/mappings/new?first=1")}>Set up a form <ArrowRight /></Button></CardFooter>
-            </>
-          ) : (
-            <>
-              <CardHeader><CardTitle>{steps[step].title}</CardTitle></CardHeader>
-              <CardContent className="space-y-4 text-sm">
-                {step === 0 && (
-                  <>
-                    {cf?.token_unreadable && <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">Your saved token can't be read after the password changed. Create a new one.</div>}
-                    <Button asChild size="lg"><a href={tokenLink()} target="_blank" rel="noreferrer">Create token on Cloudflare <ExternalLink /></a></Button>
-                    <ol className="list-decimal space-y-1.5 pl-5">
-                      <li>Click <b>Continue to summary</b></li>
-                      <li>Click <b>Create Token</b></li>
-                      <li>Copy the token it shows</li>
-                    </ol>
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-medium text-muted-foreground">The summary should list</div>
-                      {TOKEN_PERMISSIONS.map((p) => (
-                        <div key={p.key} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
-                          <span>{p.label}{"optional" in p && <span className="ml-1.5 text-xs text-muted-foreground">optional</span>}</span>
-                          <span className="text-xs text-muted-foreground">{p.scope}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-                {step === 1 && (
-                  <>
-                    <Input type="password" autoFocus autoComplete="off" spellCheck={false} placeholder="Paste your token" value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && token.trim().length >= 20) void submit(); }} />
-                    {problem?.accounts ? (
-                      <div className="space-y-2 rounded-lg border p-3">
-                        <div className="font-medium">{problem.message}</div>
-                        <div className="grid gap-2">
-                          {problem.accounts.map((a) => (
-                            <Button key={a.id} variant="outline" className="justify-start" disabled={connect.isPending} onClick={() => submit(a.id)}>{a.name ?? a.id}</Button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : problem && (
-                      <div className="space-y-3 rounded-lg border border-destructive/50 bg-destructive/5 p-3">
-                        <div className="font-medium text-destructive">{problem.message}</div>
-                        {flag && <Permissions flag={flag} />}
-                        {flag && <p className="text-xs text-muted-foreground">Open the token in Cloudflare (API Tokens → Edit), add it, then paste the token again.</p>}
-                      </div>
-                    )}
-                  </>
-                )}
-                {step === 2 && found && (
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2 text-base font-medium"><CheckCircle2 className="size-5 text-emerald-500" /> Connected{found.account.name ? ` to ${found.account.name}` : ""}</div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="rounded-lg border p-3"><div className="text-2xl font-semibold">{found.domains}</div><div className="text-xs text-muted-foreground">{found.domains === 1 ? "domain" : "domains"} found</div></div>
-                      <div className="rounded-lg border p-3"><div className="text-2xl font-semibold">{found.verified}</div><div className="text-xs text-muted-foreground">verified {found.verified === 1 ? "inbox" : "inboxes"}</div></div>
-                    </div>
+      {page === 1 && (
+        <>
+          <PageHeading title="Paste your token" subtitle="Paste it here and we'll check it, then store it encrypted." />
+          <Input type="password" autoFocus autoComplete="off" spellCheck={false} placeholder="Paste your token" className="h-12 text-base" value={token}
+            onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && token.trim().length >= 20) startConnect(); }} />
+          <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><ShieldCheck className="size-4" /> It never leaves your Worker.</p>
+        </>
+      )}
+
+      {page === 2 && (
+        <>
+          <PageHeading title={heading.title} subtitle={heading.subtitle} />
+          <ul className="space-y-3">
+            {ROWS.map((r, i) => {
+              const row = rows[r.id];
+              return (
+                <li key={r.id} data-row={r.id} data-status={row.status} className={cn("flex gap-4 rounded-xl border p-4 transition-colors duration-300 motion-reduce:transition-none animate-in fade-in-0 slide-in-from-bottom-2 duration-500 fill-mode-backwards",
+                  row.status === "active" && "border-primary/50 bg-primary/5", row.status === "error" && "border-destructive/50 bg-destructive/5")} style={{ animationDelay: `${i * 80}ms` }}>
+                  <span className="shrink-0 pt-0.5"><RowIcon status={row.status} /></span>
+                  <div className="min-w-0 flex-1">
+                    <div className={cn("font-medium", row.status === "pending" && "text-muted-foreground")}>{row.status === "done" ? r.done : r.active}</div>
+                    {row.detail && <div className="mt-0.5 animate-in fade-in-0 text-sm text-muted-foreground duration-500">{row.detail}</div>}
+                    {row.status === "error" && failure?.row === r.id && <div className="mt-1 text-sm text-destructive">{failure.message}</div>}
                   </div>
-                )}
-              </CardContent>
-              <CardFooter className="justify-between gap-2">
-                {step === 0 ? <Button variant="ghost" onClick={skip}>Skip for now</Button>
-                  : step === 1 ? <Button variant="ghost" onClick={() => { setProblem(null); setStep(0); }} disabled={connect.isPending}><ArrowLeft /> Back</Button> : <span />}
-                {step === 0 && <Button variant="outline" onClick={() => setStep(1)}>I have my token <ArrowRight /></Button>}
-                {step === 1 && <Button onClick={() => submit()} disabled={connect.isPending || token.trim().length < 20}>{connect.isPending && <Loader2 className="animate-spin" />} Connect</Button>}
-                {step === 2 && <Button onClick={() => navigate("/mappings/new?first=1")}>Set up your first form <ArrowRight /></Button>}
-              </CardFooter>
-            </>
+                </li>
+              );
+            })}
+          </ul>
+
+          {failure?.accounts && (
+            <div className="mt-6 space-y-3 rounded-xl border p-4 animate-in fade-in-0 slide-in-from-bottom-2 duration-300">
+              <div className="font-medium">{failure.message}</div>
+              <div className="grid gap-2">
+                {failure.accounts.map((a) => <Button key={a.id} variant="outline" size="lg" className="justify-start" onClick={() => void run("check", a.id)}>{a.name ?? a.id}</Button>)}
+              </div>
+            </div>
           )}
-        </Card>
-      </div>
-    </div>
+          {flag && (
+            <div className="mt-6 space-y-3 animate-in fade-in-0 slide-in-from-bottom-2 duration-300">
+              <div className="text-sm font-medium">The token needs this permission</div>
+              <Permissions flag={flag} />
+              <p className="text-sm text-muted-foreground">Open the token in Cloudflare (API Tokens, then Edit), add it, and paste the token again.</p>
+            </div>
+          )}
+        </>
+      )}
+    </OnboardingShell>
   );
 }

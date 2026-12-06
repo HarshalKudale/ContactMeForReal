@@ -128,3 +128,7 @@
     @apply font-sans;
     }
 }
+/* Respect the OS "reduce motion" setting everywhere: tw-animate-css enter animations and Tailwind transitions. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-in { animation: none !important; }
+}
