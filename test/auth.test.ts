@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authState, ensureSetupCode } from "../worker/auth";
+import { authState } from "../worker/auth";
 import { admin } from "../worker/routes/admin";
-import { hashPassword, newSetupCode, validateNewPassword, verifyPassword } from "../worker/password";
+import { hashPassword, validateNewPassword, verifyPassword } from "../worker/password";
 import { bustCaches, saveToken, tokenSource, tokenUnreadable } from "../worker/cf-api";
 import type { Env } from "../worker/env";
 
@@ -59,7 +59,6 @@ describe("password rules and hashing", () => {
     expect(await verifyPassword(GOOD + "x", h1)).toBe(false);
     expect(await verifyPassword(GOOD, "garbage")).toBe(false);
   });
-  it("makes typeable setup codes", () => expect(newSetupCode()).toMatch(/^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/));
 });
 
 describe("first-launch setup", () => {
@@ -68,33 +67,28 @@ describe("first-launch setup", () => {
     expect((await authState({ ...env, ACCESS_TEAM_DOMAIN: "a.cloudflareaccess.com", ACCESS_AUD: "x" } as Env)).mode).toBe("access");
   });
 
-  it("refuses a wrong setup code and a weak password, and signs in on success", async () => {
-    const code = await ensureSetupCode(env);
-    expect((await call("/setup", { code: "AAAAA-AAAAA", password: GOOD })).status).toBe(403);
-    expect((await authState(env)).mode).toBe("setup");
-    const weak = await call("/setup", { code, password: "short" });
+  it("refuses a weak password, then sets a good one and signs in", async () => {
+    const weak = await call("/setup", { password: "short" });
     expect(weak.status).toBe(400);
     expect((await json(weak)).error.code).toBe("weak_password");
+    expect((await authState(env)).mode).toBe("setup");
 
-    const ok = await call("/setup", { code: code.toLowerCase().replace("-", " "), password: GOOD });
+    const ok = await call("/setup", { password: GOOD });
     expect(ok.status).toBe(200);
     expect(cookieOf(ok)).toMatch(/^cmfr_session=/);
     expect((await authState(env)).mode).toBe("password");
-    expect(db.settings.has("setup_code")).toBe(false);
     expect([...db.settings.values()].join()).not.toContain(GOOD);
   });
 
-  it("can only be completed once, even with the right code", async () => {
-    const code = await ensureSetupCode(env);
-    expect((await call("/setup", { code, password: GOOD })).status).toBe(200);
-    expect((await call("/setup", { code, password: "another-long-password" })).status).toBe(409);
+  it("can only be completed once", async () => {
+    expect((await call("/setup", { password: GOOD })).status).toBe(200);
+    expect((await call("/setup", { password: "another-long-password" })).status).toBe(409);
     expect((await call("/login", { password: GOOD })).status).toBe(200);
     expect((await call("/login", { password: "another-long-password" })).status).toBe(401);
   });
 
   it("two simultaneous setups can't both win", async () => {
-    const code = await ensureSetupCode(env);
-    const res = await Promise.all([call("/setup", { code, password: GOOD }), call("/setup", { code, password: "another-long-password" })]);
+    const res = await Promise.all([call("/setup", { password: GOOD }), call("/setup", { password: "another-long-password" })]);
     expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
   });
 
@@ -105,7 +99,7 @@ describe("first-launch setup", () => {
 
 describe("changing the password", () => {
   const setUp = async () => {
-    const res = await call("/setup", { code: await ensureSetupCode(env), password: GOOD });
+    const res = await call("/setup", { password: GOOD });
     return cookieOf(res);
   };
   const me = (cookie: string) => admin.request("/session", { headers: { Cookie: cookie } }, env, { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, KeyRound, Loader2 } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -10,12 +10,7 @@ import { ApiError, api } from "@/lib/api";
 
 const MIN = 12;
 
-/** The Worker's Logs tab in the Cloudflare dashboard; the Worker name is the first label of a workers.dev hostname. */
-const logsLink = () =>
-  `https://dash.cloudflare.com/?to=/:account/workers/services/view/${encodeURIComponent(location.hostname.split(".")[0])}/production/logs`;
-
 export default function Setup() {
-  const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
@@ -28,7 +23,7 @@ export default function Setup() {
     if (password !== confirm) return setError({ field: "confirm", message: "The passwords don't match." });
     setBusy(true); setError(null);
     try {
-      await api("/setup", { method: "POST", body: { code, password } });
+      await api("/setup", { method: "POST", body: { password } });
       await qc.invalidateQueries({ queryKey: ["session"] });
     } catch (err) {
       setError({ field: err instanceof ApiError ? err.field : undefined, message: (err as Error).message });
@@ -44,23 +39,13 @@ export default function Setup() {
           <CardHeader>
             <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><KeyRound className="size-5" /></div>
             <CardTitle>Set up your dashboard</CardTitle>
-            <CardDescription>Choose the password you'll use to sign in. This page is public until you do, so it asks for a setup code that only you can read.</CardDescription>
+            <CardDescription>Choose the password you'll use to sign in. Do it now: until a password is set, the first person to open this page chooses it.</CardDescription>
           </CardHeader>
           <CardContent className="mt-4">
             <FieldGroup>
-              <Field data-invalid={bad("code")}>
-                <FieldLabel htmlFor="code">Setup code</FieldLabel>
-                <Input id="code" autoFocus autoComplete="off" spellCheck={false} placeholder="XXXXX-XXXXX" className="font-mono uppercase" value={code} onChange={(e) => setCode(e.target.value)} aria-invalid={bad("code")} />
-                {bad("code") ? <FieldError>{error!.message}</FieldError> : (
-                  <FieldDescription>
-                    Open your Worker's <a className="inline-flex items-center gap-1 underline underline-offset-2" href={logsLink()} target="_blank" rel="noreferrer">Logs <ExternalLink className="size-3" /></a> and
-                    copy the line that says “setup code”. If it isn't there yet, reload this page and check again. Running locally? It's in your terminal.
-                  </FieldDescription>
-                )}
-              </Field>
               <Field data-invalid={bad("password")}>
                 <FieldLabel htmlFor="password">New password</FieldLabel>
-                <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={bad("password")} />
+                <Input id="password" type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={bad("password")} />
                 {bad("password") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>At least {MIN} characters.</FieldDescription>}
               </Field>
               <Field data-invalid={bad("confirm")}>
@@ -72,7 +57,7 @@ export default function Setup() {
             </FieldGroup>
           </CardContent>
           <CardFooter className="mt-4">
-            <Button type="submit" className="w-full" disabled={busy || !code || !password || !confirm}>{busy ? <Loader2 className="animate-spin" /> : <KeyRound />} Set password and continue</Button>
+            <Button type="submit" className="w-full" disabled={busy || !password || !confirm}>{busy ? <Loader2 className="animate-spin" /> : <KeyRound />} Set password and continue</Button>
           </CardFooter>
         </form>
       </Card>

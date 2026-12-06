@@ -1,5 +1,4 @@
 # Nothing is required here: the dashboard password is chosen on first launch and stored in the database.
-# While running locally, the one-time setup code is printed in the terminal.
 #
 # Optional:
 # CF_API_TOKEN=            # use this Cloudflare token instead of connecting one from the dashboard

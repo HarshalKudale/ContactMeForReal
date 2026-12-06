@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, MessageRecord } from "../../shared/types";
 import { VERSION } from "../env";
 import {
-  announceSetupCode, authState, changePassword, checkPassword, checkSetupCode, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
+  authState, changePassword, checkPassword, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
 } from "../auth";
 import { hashPassword, validateNewPassword } from "../password";
 import { hashVisitor, randomToken, safeEqual, sha256Hex, uuid } from "../crypto";
@@ -36,12 +36,11 @@ function err(c: { json: (b: unknown, s: number) => Response }, status: number, c
 
 admin.get("/session", async (c) => {
   const session = await currentSession(c);
-  if (session.mode === "setup") c.executionCtx.waitUntil(announceSetupCode(c.env).catch((e) => console.error("setup code", e)));
   if (session.authenticated) c.executionCtx.waitUntil(maybeRunMaintenance(c.env).catch(() => {}));
   return c.json(session);
 });
 
-/** Throttle password guesses (login, setup code, current password on change): per visitor and instance-wide. */
+/** Throttle password guesses (login and the current password on change): per visitor and instance-wide. */
 async function tooManyAttempts(c: Context<{ Bindings: Env }>, bucket: string): Promise<Response | null> {
   const who = await hashVisitor(c.env, c.req.header("CF-Connecting-IP") ?? "unknown");
   const [perIp, global] = await Promise.all([hit(c.env, `${bucket}:${who}`, 900), hit(c.env, `${bucket}:all`, 900)]);
@@ -64,18 +63,14 @@ admin.post("/login", async (c) => {
 });
 
 /**
- * First launch: whoever can read the Worker's logs has the one-time setup code, so only the owner can choose the
- * password. The claim is a single atomic insert, so two simultaneous setups can't both win.
+ * First launch: the first password set wins. An unclaimed instance has no Cloudflare token and can act on nothing, so
+ * there is nothing to protect yet; the claim is one atomic insert, so two simultaneous setups can't both win.
  */
 admin.post("/setup", async (c) => {
   const state = await authState(c.env);
   if (state.mode !== "setup") return err(c, 409, "already_set_up", "This dashboard already has a password.");
-  const limited = await tooManyAttempts(c, "setup");
-  if (limited) return limited;
-  const body = (await c.req.json().catch(() => null)) as { code?: unknown; password?: unknown } | null;
-  const code = typeof body?.code === "string" ? body.code : "";
+  const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
   const password = typeof body?.password === "string" ? body.password : "";
-  if (!(await checkSetupCode(c.env, code))) return err(c, 403, "invalid_setup_code", "That setup code isn't right. Copy it again from your Worker's logs.", "code");
   const problem = validateNewPassword(password);
   if (problem) return err(c, 400, "weak_password", problem, "password");
   const hash = await hashPassword(password);

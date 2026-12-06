@@ -42,16 +42,3 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
     return false;
   }
 }
-
-// ---- first-launch setup code ---------------------------------------------------------------
-
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I; 32 symbols, so `byte & 31` is unbiased
-
-/** `XXXXX-XXXXX` (50 bits). Typed once by the person who can read the Worker's logs. */
-export function newSetupCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(10));
-  const chars = Array.from(bytes, (b) => CODE_ALPHABET[b & 31]).join("");
-  return `${chars.slice(0, 5)}-${chars.slice(5)}`;
-}
-
-export const normalizeSetupCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");

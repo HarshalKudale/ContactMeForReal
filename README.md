@@ -37,7 +37,7 @@ service, no third party and no SaaS in the middle.
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
 2. Open your Worker URL. Three short steps run in order:
 
-   **Choose your password** — a fresh `workers.dev` URL is public, so the first screen asks for a one-time **setup code** before it lets anyone set a password. The Worker prints the code to its logs, which only you can read: in the Cloudflare dashboard open your Worker → **Logs** (or run `npx wrangler tail`), find the line `ContactMeForReal setup code: XXXXX-XXXXX`, paste it in and pick a password of at least 12 characters. If the line isn't there yet, reload the page; the code is logged again each time (at most once a minute). The password is stored as a salted hash in your D1 database, not as a Worker secret, and you can change it any time under *Settings → Password*.
+   **Choose your password** — the first screen asks you to pick a password (at least 12 characters). Do it right after deploying: until a password is set, whoever opens the page first chooses it. That's safe in the sense that an unclaimed dashboard has no Cloudflare token and can't do anything, but you'd be locked out of your own instance, so don't leave it open. The password is stored as a salted hash in your D1 database, not as a Worker secret, and you can change it any time under *Settings → Password*.
 
    **Connect Cloudflare** (about a minute) — click **Create token on Cloudflare**. After you paste the token, a live checklist runs four real steps: check the token, save it encrypted, fetch your domains, fetch your verified inboxes. The link opens Cloudflare's token page with the permissions already filled in (see your domains, add and list inboxes, and set up domains for sending). Click **Continue to summary**, then **Create Token**, copy it, and paste it back. If a permission is missing it tells you which one. The token is stored encrypted in D1 with a random key that is also kept in D1: that keeps it out of the dashboard, logs and ordinary queries, but someone who can read your whole database can read the token, so give it only the permissions listed. Changing your dashboard password doesn't affect it. (A `CF_API_TOKEN` Worker secret also works and takes precedence.)
 
@@ -132,7 +132,7 @@ Public form endpoints can't be made "secret" — anything in a browser can be co
 | **From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
 | **Receiver confirmation code** | Pointing a mapping at an inbox you can't read; changing sender/receiver re-requires it | both |
 
-Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a one-time setup code (read from the Worker's logs) so a stranger can't claim a fresh deploy, login and setup throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes).
+Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a first-password-wins setup (an unclaimed instance has no token and can't act on anything), login throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes).
 
 ### Gate the dashboard with Zero Trust
 
@@ -142,6 +142,16 @@ Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; Sam
 
 When both are set the Worker verifies the Access JWT's signature, issuer, audience and expiry on every admin request, and password login is disabled.
 
+## Locked out? Reset the password
+
+If someone else set the password first, or you forgot it, clear it and the setup screen comes back:
+
+```bash
+npx wrangler d1 execute DB --remote --command "DELETE FROM settings WHERE key = 'admin_password_hash'"
+```
+
+Run it from your project folder (it uses the database in `wrangler.jsonc`). Your forms, messages and Cloudflare connection are kept, and every existing session is signed out.
+
 ## Local development
 
 ```bash
@@ -150,7 +160,7 @@ npm run dev                       # Worker :8787 (local D1, simulated email) + d
 npm test && npm run check
 ```
 
-Open <http://localhost:5173>. The first screen asks for a setup code; `wrangler dev` prints it in the terminal (look for `ContactMeForReal setup code`). Pick a password and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
+Open <http://localhost:5173>. The first screen asks you to pick a password, and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
 
 Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each message in the terminal, including the 6-digit confirmation code from the test step, and writes it to `.wrangler/tmp/email`. Pasting a real Cloudflare token on the Connect page works locally too: domains and inboxes come from your real account.
 

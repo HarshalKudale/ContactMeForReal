@@ -3,14 +3,13 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { Env } from "./env";
 import { b64url, b64urlDecode, getInstanceSecret, hmac, safeEqual } from "./crypto";
 import { getSetting, setSetting } from "./settings";
-import { newSetupCode, normalizeSetupCode, verifyPassword } from "./password";
+import { verifyPassword } from "./password";
 import type { SessionInfo } from "../shared/types";
 import { VERSION } from "./env";
 
 const COOKIE = "cmfr_session";
 const SESSION_TTL_S = 60 * 60 * 24 * 7;
 const PASSWORD_KEY = "admin_password_hash";
-const SETUP_CODE_KEY = "setup_code";
 
 /** access: Cloudflare Access in front. password: a password has been set. setup: nobody has claimed the dashboard yet. */
 export type AuthMode = "access" | "password" | "setup";
@@ -36,43 +35,15 @@ export async function authState(env: Env): Promise<AuthState> {
 
 // ---- first-launch setup --------------------------------------------------------------------
 
-/** The one-time code that proves the person setting the password can read this Worker's logs. */
-export async function ensureSetupCode(env: Env): Promise<string> {
-  const existing = await getSetting(env, SETUP_CODE_KEY);
-  if (existing) return existing;
-  // INSERT OR IGNORE so concurrent first requests converge on one code.
-  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)")
-    .bind(SETUP_CODE_KEY, newSetupCode(), Date.now())
-    .run();
-  return (await getSetting(env, SETUP_CODE_KEY))!;
-}
-
-let lastAnnounced = 0;
-
 /**
- * Prints the setup code to the Worker's logs (visible only to the account owner, in the dashboard's Logs tab or
- * `wrangler tail`). Repeated at most once a minute per isolate so a missed line is easy to find again.
+ * Atomically stores the first password. False when someone else got there first. Whoever sets it first owns the
+ * dashboard, which is safe because an unclaimed instance has no Cloudflare token and nothing to act on.
  */
-export async function announceSetupCode(env: Env): Promise<void> {
-  const code = await ensureSetupCode(env);
-  if (Date.now() - lastAnnounced < 60_000) return;
-  lastAnnounced = Date.now();
-  console.log(`ContactMeForReal setup code: ${code}  (enter it on the setup page to choose your dashboard password)`);
-}
-
-export async function checkSetupCode(env: Env, attempt: string): Promise<boolean> {
-  const code = await ensureSetupCode(env);
-  return safeEqual(normalizeSetupCode(attempt), normalizeSetupCode(code));
-}
-
-/** Atomically stores the first password. False when someone else got there first. */
 export async function claimPassword(env: Env, hash: string): Promise<boolean> {
   const res = await env.DB.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING")
     .bind(PASSWORD_KEY, hash, Date.now())
     .run();
-  if (res.meta?.changes !== 1) return false;
-  await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(SETUP_CODE_KEY).run();
-  return true;
+  return res.meta?.changes === 1;
 }
 
 export async function changePassword(env: Env, hash: string): Promise<void> {
