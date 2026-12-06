@@ -23,8 +23,17 @@ app.onError((e, c) => {
   return c.json({ ok: false, error: { code: "internal", message: "Internal error" } }, 500);
 });
 
+// `assets.run_worker_first` is `true` (the array form needs a newer Wrangler than the Deploy to
+// Cloudflare flow parses), so every request lands here: API paths go to Hono, the rest to the SPA.
+function isApiPath(pathname: string): boolean {
+  return pathname.startsWith("/api/") || pathname.startsWith("/v1/");
+}
+
 export default {
-  fetch: app.fetch,
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (!isApiPath(new URL(request.url).pathname)) return env.ASSETS.fetch(request);
+    return app.fetch(request, env, ctx);
+  },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(retentionPurge(env));
   },
