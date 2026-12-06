@@ -1,18 +1,29 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, MailCheck, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ExternalLink, Loader2, MailCheck, Send } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { api, ApiError, useApiMutation } from "@/lib/api";
 
 const HINTS: Record<string, string> = {
-  E_RECIPIENT_PLAN_RESTRICTED: "This receiver isn't a verified destination address yet. Open the verification email Cloudflare sent it (Email Routing → Destination addresses), click the link, then try again.",
-  E_RECIPIENT_NOT_ALLOWED: "Cloudflare refused this receiver — verify it as a destination address, and make sure the sender domain is onboarded to Email Sending.",
-  E_SENDER_DOMAIN_NOT_AVAILABLE: "The sender domain isn't onboarded to Email Sending. Compute → Email Service → Email Sending → Onboard Domain.",
-  E_SENDER_DOMAIN_NOT_CONFIGURED: "The sender domain has no Email Sending configuration yet.",
-  E_EMAIL_SENDING_NOT_READY: "Domain onboarding is still finishing (DNS can take a few minutes). Try again shortly.",
-  E_RATE_LIMIT_EXCEEDED: "Cloudflare is rate limiting this zone. Wait a moment and retry.",
-  E_VALIDATION_ERROR: "Cloudflare rejected the message as invalid — check the sender address.",
+  E_RECIPIENT_PLAN_RESTRICTED: "This inbox isn't verified in Cloudflare yet.",
+  E_RECIPIENT_NOT_ALLOWED: "Cloudflare won't deliver to this inbox. Verify it first.",
+  E_SENDER_DOMAIN_NOT_AVAILABLE: "This domain isn't set up for sending yet.",
+  E_SENDER_DOMAIN_NOT_CONFIGURED: "This domain isn't set up for sending yet.",
+  E_EMAIL_SENDING_NOT_READY: "Still setting up. Try again in a few minutes.",
+  E_RATE_LIMIT_EXCEEDED: "Too many tries. Wait a moment.",
+  E_VALIDATION_ERROR: "Cloudflare didn't accept the sender address.",
+};
+
+const SENDING = "https://dash.cloudflare.com/?to=/:account/email-service/sending";
+const ROUTING = "https://dash.cloudflare.com/?to=/:account/email-service/routing";
+/** Which Cloudflare page fixes which error. */
+const FIX_LINK: Record<string, { href: string; label: string }> = {
+  E_RECIPIENT_PLAN_RESTRICTED: { href: ROUTING, label: "Open Email Routing" },
+  E_RECIPIENT_NOT_ALLOWED: { href: ROUTING, label: "Open Email Routing" },
+  E_SENDER_DOMAIN_NOT_AVAILABLE: { href: SENDING, label: "Open Email Sending" },
+  E_SENDER_DOMAIN_NOT_CONFIGURED: { href: SENDING, label: "Open Email Sending" },
+  E_EMAIL_SENDING_NOT_READY: { href: SENDING, label: "Open Email Sending" },
 };
 
 /**
@@ -66,8 +77,7 @@ export function DeliveryTest({ sender, receiver, onConfirmed }: { sender: string
     return (
       <Alert className="border-emerald-500/40 bg-emerald-500/5">
         <CheckCircle2 className="text-emerald-500" />
-        <AlertTitle>Confirmed — {receiver} receives mail from {sender}</AlertTitle>
-        <AlertDescription>The delivery path works end to end.</AlertDescription>
+        <AlertTitle>Works — {receiver} gets mail from {sender}</AlertTitle>
       </Alert>
     );
   }
@@ -76,19 +86,21 @@ export function DeliveryTest({ sender, receiver, onConfirmed }: { sender: string
     <div className="space-y-4">
       <div className="rounded-lg border bg-muted/30 p-4 text-sm">
         <div className="flex items-center gap-2 font-mono text-[13px]"><span className="truncate">{sender}</span><ArrowRight className="size-4 shrink-0 text-muted-foreground" /><span className="truncate">{receiver}</span></div>
-        <p className="mt-2 text-muted-foreground">We'll email a 6-digit code to the receiver. Enter it here to prove the sender domain, the verified receiver and Cloudflare Email Service all work together.</p>
+        <p className="mt-2 text-muted-foreground">We'll email a 6-digit code to the inbox.</p>
       </div>
 
       {error && (
-        <Alert variant="destructive"><AlertTriangle /><AlertTitle className="font-mono text-xs">{error.code}</AlertTitle>
-          <AlertDescription>{HINTS[error.code] ?? error.message}{HINTS[error.code] && error.message ? <span className="mt-1 block text-xs opacity-80">{error.message}</span> : null}</AlertDescription></Alert>
+        <Alert variant="destructive"><AlertTriangle /><AlertTitle>Couldn't send the test</AlertTitle>
+          <AlertDescription>{HINTS[error.code] ?? error.message}
+            {FIX_LINK[error.code] && <a className="mt-2 flex w-fit items-center gap-1 font-medium underline underline-offset-2" href={FIX_LINK[error.code].href} target="_blank" rel="noreferrer">{FIX_LINK[error.code].label} <ExternalLink className="size-3" /></a>}
+          </AlertDescription></Alert>
       )}
 
       {!state ? (
-        <Button onClick={doSend} disabled={send.isPending}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />} Send test email</Button>
+        <Button onClick={doSend} disabled={send.isPending}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />} {error ? "Try again" : "Send test email"}</Button>
       ) : (
         <div className="space-y-3">
-          <Alert><MailCheck /><AlertTitle>Test email sent</AlertTitle><AlertDescription>Check the inbox of {receiver} (and spam). The code is valid for 15 minutes.</AlertDescription></Alert>
+          <Alert><MailCheck /><AlertTitle>Code sent to {receiver}</AlertTitle><AlertDescription>Check spam too.</AlertDescription></Alert>
           <div className="flex flex-wrap items-center gap-3">
             <InputOTP maxLength={6} value={code} onChange={(v) => { setCode(v); if (v.length === 6) void doConfirm(v); }} disabled={confirm.isPending} autoFocus>
               <InputOTPGroup>{[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} />)}</InputOTPGroup>

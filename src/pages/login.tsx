@@ -34,7 +34,7 @@ export default function Login() {
           <CardHeader>
             <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Mail className="size-5" /></div>
             <CardTitle>ContactMeForReal</CardTitle>
-            <CardDescription>Enter the dashboard password you set when deploying.</CardDescription>
+            <CardDescription>Enter your password.</CardDescription>
           </CardHeader>
           <CardContent className="mt-4">
             <FieldGroup>

@@ -27,13 +27,13 @@ export function MessagesBrowser({ mappingId, showMapping = true }: { mappingId?:
         <div className="flex flex-col gap-2 sm:flex-row">
           <InputGroup className="sm:max-w-xs">
             <InputGroupAddon><Search /></InputGroupAddon>
-            <InputGroupInput placeholder="Search payload or subject…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <InputGroupInput placeholder="Search messages…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </InputGroup>
           {!mappingId && (
             <Select value={mapping} onValueChange={setMapping}>
-              <SelectTrigger className="sm:w-48"><SelectValue placeholder="All mappings" /></SelectTrigger>
+              <SelectTrigger className="sm:w-48"><SelectValue placeholder="All forms" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All mappings</SelectItem>
+                <SelectItem value="all">All forms</SelectItem>
                 {maps?.mappings.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
               </SelectContent>
             </Select>
@@ -45,7 +45,7 @@ export function MessagesBrowser({ mappingId, showMapping = true }: { mappingId?:
               <SelectItem value="sent">Sent</SelectItem>
               <SelectItem value="failed">Failed</SelectItem>
               <SelectItem value="filtered">Filtered</SelectItem>
-              <SelectItem value="honeypot">Honeypot</SelectItem>
+              <SelectItem value="honeypot">Spam trap</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -62,7 +62,7 @@ export function MessagesBrowser({ mappingId, showMapping = true }: { mappingId?:
 export default function Messages() {
   return (
     <>
-      <PageHeader title="Messages" description="Every submission that reached a mapping — delivered, failed, filtered or caught by a honeypot." />
+      <PageHeader title="Messages" description="Everything your forms received." />
       <MessagesBrowser />
     </>
   );

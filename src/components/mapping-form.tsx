@@ -1,15 +1,12 @@
-import { useState } from "react";
-import { AlertTriangle, ExternalLink, Globe, KeyRound, ShieldCheck, Loader2 } from "lucide-react";
+import { Globe, KeyRound, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { TagInput } from "@/components/tag-input";
-import { useDomains } from "@/lib/api";
 import { DEFAULT_FILTERS, type Filters, type Mapping, type MappingMode } from "@shared/types";
 import { cn } from "@/lib/utils";
 
@@ -67,6 +64,26 @@ type SectionProps = { d: Draft; set: (patch: Partial<Draft>) => void };
 
 // ---- sections -----------------------------------------------------------------------------
 
+export function ModeField({ d, set, locked }: SectionProps & { locked?: boolean }) {
+  return (
+      <Field>
+        <FieldLabel>Where will the messages come from?</FieldLabel>
+        <RadioGroup value={d.mode} onValueChange={(v) => set({ mode: v as MappingMode, rate_limit_max: v === "server" ? "60" : "5" })} className="grid gap-3 sm:grid-cols-2" disabled={locked}>
+          {([
+            ["browser", Globe, "A form on my website", "Visitors fill it in on your site"],
+            ["server", KeyRound, "My own server or app", "Sends with a secret key"],
+          ] as const).map(([v, Icon, title, text]) => (
+            <label key={v} htmlFor={`mode-${v}`} className={cn("flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors", d.mode === v ? "border-primary bg-primary/5" : "hover:bg-muted/50", locked && "cursor-not-allowed opacity-70")}>
+              <RadioGroupItem value={v} id={`mode-${v}`} className="mt-1" />
+              <div className="space-y-1"><div className="flex items-center gap-1.5 text-sm font-medium"><Icon className="size-4" />{title}</div><p className="text-xs text-muted-foreground">{text}</p></div>
+            </label>
+          ))}
+        </RadioGroup>
+        {locked ? <FieldDescription>Can't be changed later. Create a new form instead.</FieldDescription> : null}
+      </Field>
+  );
+}
+
 export function BasicsSection({ d, set, slugLocked, modeLocked }: SectionProps & { slugLocked?: boolean; modeLocked?: boolean }) {
   return (
     <FieldGroup>
@@ -75,88 +92,39 @@ export function BasicsSection({ d, set, slugLocked, modeLocked }: SectionProps &
         <Input id="name" placeholder="Website contact form" value={d.name} onChange={(e) => set({ name: e.target.value, ...(slugLocked ? {} : { slug: slugify(e.target.value) }) })} />
       </Field>
       <Field>
-        <FieldLabel htmlFor="slug">Endpoint slug</FieldLabel>
+        <FieldLabel htmlFor="slug">Form ID</FieldLabel>
         <InputGroup>
           <InputGroupAddon><InputGroupText>/v1/send/</InputGroupText></InputGroupAddon>
           <InputGroupInput id="slug" value={d.slug} onChange={(e) => set({ slug: slugify(e.target.value) })} />
         </InputGroup>
-        <FieldDescription>Part of the URL your form posts to. Changing it later breaks existing integrations.</FieldDescription>
+        <FieldDescription>Part of your form's web address. Changing it breaks existing forms.</FieldDescription>
       </Field>
       <Field>
         <FieldLabel htmlFor="description">Description <span className="text-muted-foreground">(optional)</span></FieldLabel>
         <Input id="description" placeholder="Contact form on example.com" value={d.description} onChange={(e) => set({ description: e.target.value })} />
       </Field>
-      <Field>
-        <FieldLabel>Who calls this mapping?</FieldLabel>
-        <RadioGroup value={d.mode} onValueChange={(v) => set({ mode: v as MappingMode, rate_limit_max: v === "server" ? "60" : "5" })} className="grid gap-3 sm:grid-cols-2" disabled={modeLocked}>
-          {([
-            ["browser", Globe, "Browsers (public form)", "A static site or SPA posts directly. Protected by an origin allow-list, honeypot, rate limits and optional Turnstile."],
-            ["server", KeyRound, "Your backend", "A server you control calls it with a secret API key. Nothing to copy out of dev tools."],
-          ] as const).map(([v, Icon, title, text]) => (
-            <label key={v} htmlFor={`mode-${v}`} className={cn("flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors", d.mode === v ? "border-primary bg-primary/5" : "hover:bg-muted/50", modeLocked && "cursor-not-allowed opacity-70")}>
-              <RadioGroupItem value={v} id={`mode-${v}`} className="mt-1" />
-              <div className="space-y-1"><div className="flex items-center gap-1.5 text-sm font-medium"><Icon className="size-4" />{title}</div><p className="text-xs text-muted-foreground">{text}</p></div>
-            </label>
-          ))}
-        </RadioGroup>
-        {modeLocked ? <FieldDescription>The mode can't be changed after creation — create a new mapping instead.</FieldDescription> : null}
-      </Field>
+      <ModeField d={d} set={set} locked={modeLocked} />
     </FieldGroup>
   );
 }
 
-const OTHER = "__other__";
-
 export function SenderSection({ d, set }: SectionProps) {
-  const { data, isLoading } = useDomains();
-  const domains = data?.domains.filter((x) => x.enabled) ?? [];
-  // Zones we couldn't confirm are onboarded (e.g. apex domains may not be listed): still selectable, the test email decides.
-  const unconfirmed = (data?.zones ?? []).filter((z) => !domains.some((x) => x.name === z));
-  const options = [...domains.map((x) => x.name), ...unconfirmed];
-  const known = options.includes(d.sender_domain);
-  const [manual, setManual] = useState(false);
-  const showManual = manual || !data?.configured || (!isLoading && options.length === 0) || (!!d.sender_domain && !known);
-
   return (
     <FieldGroup>
-      <Field>
-        <FieldLabel htmlFor="sender-domain">Sending domain</FieldLabel>
-        {isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading your domains…</div> : (
-          <>
-            {data?.configured && options.length > 0 && (
-              <Select value={showManual && !known ? OTHER : d.sender_domain} onValueChange={(v) => { if (v === OTHER) { setManual(true); set({ sender_domain: "" }); } else { setManual(false); set({ sender_domain: v }); } }}>
-                <SelectTrigger id="sender-domain"><SelectValue placeholder="Choose a domain" /></SelectTrigger>
-                <SelectContent>
-                  {domains.length > 0 && <SelectGroup><SelectLabel>Onboarded to Email Sending</SelectLabel>{domains.map((x) => <SelectItem key={x.name} value={x.name}>{x.name}</SelectItem>)}</SelectGroup>}
-                  {unconfirmed.length > 0 && <SelectGroup><SelectLabel>Your zones (not confirmed for sending)</SelectLabel>{unconfirmed.map((z) => <SelectItem key={z} value={z}>{z}</SelectItem>)}</SelectGroup>}
-                  <SelectItem value={OTHER}>Other (type it)…</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-            {showManual && <Input id={options.length ? undefined : "sender-domain"} placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase() })} className="mt-2" />}
-          </>
-        )}
-        {!isLoading && data?.configured && (
-          <Alert className="mt-2"><AlertTriangle /><AlertTitle>{domains.length === 0 ? "No domain is confirmed for Email Sending yet" : "Domain not listed?"}</AlertTitle>
-            <AlertDescription>The sender domain must be onboarded under Compute → Email Service → Email Sending. If yours isn't listed, pick or type it anyway — the test email in the last step confirms it works.{" "}
-              <a className="inline-flex items-center gap-0.5 underline" href="https://dash.cloudflare.com/?to=/:account/email-service/sending" target="_blank" rel="noreferrer">Open Cloudflare <ExternalLink className="size-3" /></a></AlertDescription></Alert>
-        )}
-        {!isLoading && !data?.configured && <FieldDescription>Cloudflare isn't connected (Settings) — type the domain you onboarded to Email Sending.</FieldDescription>}
-      </Field>
       <div className="grid gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="sender-domain">Send from (your domain)</FieldLabel>
+          <Input id="sender-domain" placeholder="example.com" value={d.sender_domain} onChange={(e) => set({ sender_domain: e.target.value.trim().toLowerCase().replace(/^@/, "") })} />
+        </Field>
         <Field>
           <FieldLabel htmlFor="sender-local">Sender address</FieldLabel>
           <InputGroup>
             <InputGroupInput id="sender-local" value={d.sender_local} onChange={(e) => set({ sender_local: e.target.value.replace(/[^A-Za-z0-9._+-]/g, "") })} />
-            <InputGroupAddon align="inline-end"><InputGroupText>@{d.sender_domain || "domain"}</InputGroupText></InputGroupAddon>
+            <InputGroupAddon align="inline-end"><InputGroupText>@{d.sender_domain || "your-domain"}</InputGroupText></InputGroupAddon>
           </InputGroup>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="sender-name">Display name</FieldLabel>
-          <Input id="sender-name" placeholder={d.name || "Website contact"} value={d.sender_name} onChange={(e) => set({ sender_name: e.target.value })} />
-        </Field>
       </div>
-      <FieldDescription>Messages arrive <b>from</b> {senderEmail(d)} — the submitter's address goes into Reply-To, so replies reach them and DMARC still passes.</FieldDescription>
+      <FieldDescription>Emails come from <b>{senderEmail(d)}</b>. Replies go to the visitor.</FieldDescription>
     </FieldGroup>
   );
 }
@@ -168,33 +136,33 @@ export function SecuritySection({ d, set }: SectionProps) {
       {isBrowser ? (
         <>
           <Field>
-            <FieldLabel htmlFor="origins">Allowed origins (CORS)</FieldLabel>
+            <FieldLabel htmlFor="origins">Allowed websites</FieldLabel>
             <TagInput id="origins" value={d.allowed_origins} onChange={(v) => set({ allowed_origins: v })} placeholder="https://example.com — press Enter to add"
               validate={(v) => (/^https?:\/\/(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/.test(v) ? null : "Use scheme + host, e.g. https://example.com or https://*.example.com")} />
-            <FieldDescription>Only pages on these origins can submit. <code>https://*.example.com</code> matches subdomains. <b>Note:</b> this stops other websites, not scripts — pair it with the honeypot, rate limits and Turnstile below.</FieldDescription>
+            <FieldDescription>Only these websites can send messages. <code>https://*.example.com</code> covers subdomains.</FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor="honeypot">Honeypot field name</FieldLabel>
+            <FieldLabel htmlFor="honeypot">Spam trap field</FieldLabel>
             <Input id="honeypot" placeholder="website" value={d.honeypot_field} onChange={(e) => set({ honeypot_field: e.target.value.replace(/\s/g, "") })} />
-            <FieldDescription>Add a hidden input with this name to your form. Real visitors leave it empty; bots fill it. Filled submissions get a fake “success”, are stored as <i>honeypot</i>, and are never emailed. Leave empty to disable.</FieldDescription>
+            <FieldDescription>A hidden field only bots fill in. Those messages are dropped.</FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor="turnstile">Cloudflare Turnstile secret key <span className="text-muted-foreground">(optional, recommended)</span></FieldLabel>
+            <FieldLabel htmlFor="turnstile">Cloudflare Turnstile key <span className="text-muted-foreground">(optional)</span></FieldLabel>
             <Input id="turnstile" type="password" autoComplete="off" placeholder="0x4AAAAAAA…" value={d.turnstile_secret} onChange={(e) => set({ turnstile_secret: e.target.value })} />
-            <FieldDescription>When set, every submission must include a valid <code>cf-turnstile-response</code> token. This is the only control that stops a script copying your endpoint from dev tools.</FieldDescription>
+            <FieldDescription>Adds a "are you human" check to every message.</FieldDescription>
           </Field>
         </>
       ) : (
-        <Alert><ShieldCheck /><AlertTitle>API key authentication</AlertTitle>
-          <AlertDescription>A secret key is generated when you save this mapping and shown once. Send it as <code>Authorization: Bearer cmfr_…</code> from your backend — never from browser code.</AlertDescription></Alert>
+        <Alert><ShieldCheck /><AlertTitle>Secret key</AlertTitle>
+          <AlertDescription>Created when you go live. Keep it on your server.</AlertDescription></Alert>
       )}
       <div className="grid gap-4 sm:grid-cols-3">
         <Field>
-          <FieldLabel htmlFor="rl-max">{isBrowser ? "Max per visitor" : "Max per key"}</FieldLabel>
+          <FieldLabel htmlFor="rl-max">{isBrowser ? "Messages per visitor" : "Messages per key"}</FieldLabel>
           <Input id="rl-max" type="number" min={1} value={d.rate_limit_max} onChange={(e) => set({ rate_limit_max: e.target.value })} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="rl-window">Per (seconds)</FieldLabel>
+          <FieldLabel htmlFor="rl-window">Within (seconds)</FieldLabel>
           <Input id="rl-window" type="number" min={10} value={d.rate_limit_window} onChange={(e) => set({ rate_limit_window: e.target.value })} />
         </Field>
         <Field>
@@ -202,7 +170,7 @@ export function SecuritySection({ d, set }: SectionProps) {
           <Input id="daily" type="number" min={0} value={d.daily_limit} onChange={(e) => set({ daily_limit: e.target.value })} />
         </Field>
       </div>
-      <FieldDescription>Over-limit requests get HTTP 429. The daily cap keeps a flood from burying your inbox.</FieldDescription>
+      <FieldDescription>Stops floods from filling your inbox.</FieldDescription>
     </FieldGroup>
   );
 }
@@ -211,14 +179,14 @@ export function ContentSection({ d, set }: SectionProps) {
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="subject">Subject template</FieldLabel>
+        <FieldLabel htmlFor="subject">Email subject</FieldLabel>
         <Input id="subject" value={d.subject_template} onChange={(e) => set({ subject_template: e.target.value })} />
-        <FieldDescription>Use <code>{"{{mapping}}"}</code> or any payload field, e.g. <code>{"{{name}}"}</code>. Line breaks are stripped for safety.</FieldDescription>
+        <FieldDescription>Use <code>{"{{name}}"}</code> to insert what the visitor typed.</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel htmlFor="replyto">Reply-To field</FieldLabel>
+        <FieldLabel htmlFor="replyto">Visitor email field</FieldLabel>
         <Input id="replyto" value={d.reply_to_field} onChange={(e) => set({ reply_to_field: e.target.value.replace(/\s/g, "") })} placeholder="email" />
-        <FieldDescription>Payload field holding the submitter's email. When valid, “Reply” in your inbox answers them.</FieldDescription>
+        <FieldDescription>The form field that holds the visitor's email, so “Reply” reaches them.</FieldDescription>
       </Field>
     </FieldGroup>
   );
@@ -235,12 +203,12 @@ export function FiltersSection({ d, set }: SectionProps) {
         <Field>
           <FieldLabel>Required fields</FieldLabel>
           <TagInput value={f.requiredFields} onChange={(v) => patch({ requiredFields: v })} placeholder="email, message" />
-          <FieldDescription>Missing → HTTP 422 with a message the form can show.</FieldDescription>
+          <FieldDescription>Messages without these are rejected.</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel>Allowed fields <span className="text-muted-foreground">(whitelist)</span></FieldLabel>
+          <FieldLabel>Only keep these fields</FieldLabel>
           <TagInput value={f.allowedFields} onChange={(v) => patch({ allowedFields: v })} placeholder="empty = accept any" />
-          <FieldDescription>When set, every other field is dropped before sending.</FieldDescription>
+          <FieldDescription>Everything else is dropped.</FieldDescription>
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -251,7 +219,7 @@ export function FiltersSection({ d, set }: SectionProps) {
         <Field>
           <FieldLabel htmlFor="maxlinks">Max links in a submission</FieldLabel>
           <Input id="maxlinks" type="number" min={0} placeholder="unlimited" value={f.maxLinks ?? ""} onChange={(e) => patch({ maxLinks: e.target.value === "" ? null : Number(e.target.value) })} />
-          <FieldDescription>Link-stuffing is the classic spam signal. 0–2 suits most contact forms.</FieldDescription>
+          <FieldDescription>Lots of links usually means spam.</FieldDescription>
         </Field>
       </div>
       <Field>
@@ -269,17 +237,17 @@ export function FiltersSection({ d, set }: SectionProps) {
         </Field>
       </div>
       <Field>
-        <FieldLabel htmlFor="bip">Blocked IP addresses</FieldLabel>
+        <FieldLabel htmlFor="bip">Blocked visitors (IP)</FieldLabel>
         <Textarea id="bip" rows={2} placeholder="one per line" value={f.blockedIps.join("\n")} onChange={(e) => patch({ blockedIps: lines(e.target.value) })} />
       </Field>
       <div className="space-y-3 rounded-lg border p-3">
-        <label className="flex items-center justify-between gap-4 text-sm"><span><b>Strip HTML tags</b><span className="block text-xs text-muted-foreground">Remove markup from every value. (Values are always escaped in the email regardless.)</span></span><Switch checked={f.stripHtml} onCheckedChange={(v) => patch({ stripHtml: v })} /></label>
-        <label className="flex items-center justify-between gap-4 text-sm"><span><b>Require a valid Reply-To email</b><span className="block text-xs text-muted-foreground">Reject submissions whose “{d.reply_to_field || "email"}” field isn't a real address.</span></span><Switch checked={f.requireValidReplyTo} onCheckedChange={(v) => patch({ requireValidReplyTo: v })} /></label>
+        <label className="flex items-center justify-between gap-4 text-sm"><span><b>Remove formatting</b><span className="block text-xs text-muted-foreground">Remove formatting from messages.</span></span><Switch checked={f.stripHtml} onCheckedChange={(v) => patch({ stripHtml: v })} /></label>
+        <label className="flex items-center justify-between gap-4 text-sm"><span><b>Require a real visitor email</b><span className="block text-xs text-muted-foreground">Reject messages without one.</span></span><Switch checked={f.requireValidReplyTo} onCheckedChange={(v) => patch({ requireValidReplyTo: v })} /></label>
       </div>
       <Field>
-        <FieldLabel htmlFor="ret">Keep records for (days)</FieldLabel>
+        <FieldLabel htmlFor="ret">Keep messages for (days)</FieldLabel>
         <Input id="ret" type="number" min={0} placeholder="instance default" value={d.retention_days} onChange={(e) => set({ retention_days: e.target.value })} />
-        <FieldDescription>0 keeps records forever; empty uses the instance default. Purged nightly.</FieldDescription>
+        <FieldDescription>0 keeps them forever. Empty uses the default.</FieldDescription>
       </Field>
     </FieldGroup>
   );

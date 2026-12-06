@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import type {
-  Analytics, ApiKey, DestinationAddress, InstanceInfo, Mapping, MappingWithStats, MessageRecord, SendingDomain, SessionInfo,
+  Analytics, ApiKey, InstanceInfo, Mapping, MappingWithStats, MessageRecord, SessionInfo,
 } from "@shared/types";
 
 export class ApiError extends Error {
@@ -49,11 +49,6 @@ export function useMessages(f: MessageFilters, before?: number) {
   if (before) p.set("before", String(before));
   return q<{ messages: MessageRecord[]; next_before: number | null }>(["messages", f, before], `/messages?${p}`, { placeholderData: (prev) => prev });
 }
-
-export const useDestinations = () =>
-  q<{ configured: boolean; addresses: DestinationAddress[] }>(["destinations"], "/cloudflare/destinations", { retry: false });
-export const useDomains = () =>
-  q<{ configured: boolean; domains: SendingDomain[]; zones: string[] }>(["domains"], "/cloudflare/domains", { retry: false });
 
 /** Mutation helper that invalidates query keys on success. */
 export function useApiMutation<TIn, TOut = any>(fn: (v: TIn) => Promise<TOut>, invalidate: unknown[][] = []) {

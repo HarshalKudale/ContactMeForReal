@@ -15,7 +15,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { AnalyticsPanel } from "@/components/analytics-panel";
 import { CopyButton } from "@/components/copy-button";
 import { DeliveryTest } from "@/components/delivery-test";
-import { EmailPicker } from "@/components/email-picker";
+import { Input } from "@/components/ui/input";
+import { InboxSetupRow, SenderSetupRow } from "@/components/cloudflare-prereqs";
 import { IntegrationGuide } from "@/components/integration-guide";
 import { MessagesBrowser } from "@/pages/messages";
 import { MessagesTable } from "@/components/messages-table";
@@ -66,11 +67,11 @@ export default function MappingDetail() {
   };
 
   const toggleStatus = async () => {
-    try { await patch.mutateAsync({ status: m.status === "active" ? "paused" : "active" }); toast.success(m.status === "active" ? "Mapping paused — submissions are rejected" : "Mapping resumed"); }
+    try { await patch.mutateAsync({ status: m.status === "active" ? "paused" : "active" }); toast.success(m.status === "active" ? "Form paused" : "Form resumed"); }
     catch (e) { toast.error((e as Error).message); }
   };
   const runTest = async () => {
-    try { await sendTest.mutateAsync(undefined as never); toast.success(`Test submission delivered to ${m.receiver_email}`); }
+    try { await sendTest.mutateAsync(undefined as never); toast.success(`Test message delivered to ${m.receiver_email}`); }
     catch (e) { toast.error(`Test failed: ${(e as Error).message}`); }
   };
 
@@ -82,7 +83,7 @@ export default function MappingDetail() {
           <Badge variant="outline" className="gap-1">{m.mode === "server" ? <KeyRound className="size-3" /> : <Globe className="size-3" />}{m.mode}</Badge></span>}
         description={<span className="font-mono text-xs">{m.sender_email} → {m.receiver_email}</span>}
         actions={<>
-          <Button variant="outline" size="sm" onClick={runTest} disabled={sendTest.isPending}>{sendTest.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} Send test submission</Button>
+          <Button variant="outline" size="sm" onClick={runTest} disabled={sendTest.isPending}>{sendTest.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} Send a test message</Button>
           <Button variant="outline" size="sm" onClick={toggleStatus} disabled={patch.isPending}>{m.status === "active" ? <><Pause /> Pause</> : <><Play /> Resume</>}</Button>
         </>}
       />
@@ -103,13 +104,13 @@ export default function MappingDetail() {
         <TabsContent value="messages" className="pt-4"><MessagesBrowser mappingId={id} /></TabsContent>
 
         <TabsContent value="integration" className="space-y-6 pt-4">
-          <Card><CardHeader><CardTitle className="text-base">Send submissions</CardTitle><CardDescription>{m.mode === "server" ? "Call this endpoint from your backend with an API key." : "Post to this endpoint from pages on your allowed origins."}</CardDescription></CardHeader>
+          <Card><CardHeader><CardTitle className="text-base">Add it to your site</CardTitle></CardHeader>
             <CardContent><IntegrationGuide mapping={m} baseUrl={baseUrl} apiKey={newKey} /></CardContent></Card>
 
           {m.mode === "server" && (
             <Card>
               <CardHeader className="flex flex-row items-start justify-between">
-                <div><CardTitle className="text-base">API keys</CardTitle><CardDescription>Only a hash is stored. Rotate by creating a new key, deploying it, then revoking the old one.</CardDescription></div>
+                <div><CardTitle className="text-base">Secret keys</CardTitle><CardDescription>Shown once when created.</CardDescription></div>
                 <Button size="sm" onClick={async () => { try { const r = await addKey.mutateAsync(`Key ${(data?.keys.length ?? 0) + 1}`); setNewKey(r.api_key); } catch (e) { toast.error((e as Error).message); } }} disabled={addKey.isPending}><Plus /> New key</Button>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -138,19 +139,20 @@ export default function MappingDetail() {
         <TabsContent value="settings" className="space-y-6 pt-4">
           <Card><CardHeader><CardTitle className="text-base">General</CardTitle></CardHeader><CardContent><BasicsSection d={d} set={set} modeLocked /></CardContent></Card>
           <Card>
-            <CardHeader><CardTitle className="text-base">Delivery</CardTitle><CardDescription>Changing the sender or receiver requires a fresh test confirmation.</CardDescription></CardHeader>
+            <CardHeader><CardTitle className="text-base">Sender & inbox</CardTitle><CardDescription>Changing these needs a new test.</CardDescription></CardHeader>
             <CardContent className="space-y-6">
               <SenderSection d={d} set={set} />
-              <Field><FieldLabel htmlFor="receiver">Receiving email</FieldLabel><EmailPicker id="receiver" value={d.receiver_email} onChange={(v) => set({ receiver_email: v })} /><FieldDescription>Must be a verified destination address in your Cloudflare account.</FieldDescription></Field>
+              <Field><FieldLabel htmlFor="receiver">Receiving email</FieldLabel><Input id="receiver" type="email" placeholder="you@gmail.com" value={d.receiver_email} onChange={(e) => set({ receiver_email: e.target.value.trim() })} /><FieldDescription>Must be verified in Cloudflare.</FieldDescription></Field>
+              {deliveryChanged && <><SenderSetupRow /><InboxSetupRow /></>}
               {deliveryChanged && <DeliveryTest sender={sender} receiver={receiver} onConfirmed={setTestId} />}
             </CardContent>
           </Card>
-          <Card><CardHeader><CardTitle className="text-base">Callers & security</CardTitle></CardHeader><CardContent><SecuritySection d={d} set={set} /></CardContent></Card>
-          <Card><CardHeader><CardTitle className="text-base">Message</CardTitle></CardHeader><CardContent><ContentSection d={d} set={set} /></CardContent></Card>
-          <Card><CardHeader><CardTitle className="text-base">Filters & retention</CardTitle><CardDescription>Applied before anything is emailed. Rejected submissions are still recorded.</CardDescription></CardHeader><CardContent><FiltersSection d={d} set={set} /></CardContent></Card>
+          <Card><CardHeader><CardTitle className="text-base">Spam protection</CardTitle></CardHeader><CardContent><SecuritySection d={d} set={set} /></CardContent></Card>
+          <Card><CardHeader><CardTitle className="text-base">Email look</CardTitle></CardHeader><CardContent><ContentSection d={d} set={set} /></CardContent></Card>
+          <Card><CardHeader><CardTitle className="text-base">Filters</CardTitle></CardHeader><CardContent><FiltersSection d={d} set={set} /></CardContent></Card>
 
           <div className="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-lg border bg-background/95 p-3 shadow-lg backdrop-blur">
-            <span className="text-sm text-muted-foreground">{deliveryChanged && !testId ? "Confirm the new sender/receiver to save." : dirty ? "You have unsaved changes." : "All changes saved."}</span>
+            <span className="text-sm text-muted-foreground">{deliveryChanged && !testId ? "Run the test to save." : dirty ? "You have unsaved changes." : "All changes saved."}</span>
             <div className="flex gap-2">
               <Button variant="ghost" onClick={() => { setD(mappingToDraft(m)); setTestId(null); }} disabled={!dirty}>Discard</Button>
               <Button onClick={save} disabled={!dirty || patch.isPending || (deliveryChanged && !testId)}>{patch.isPending ? <Loader2 className="animate-spin" /> : <Save />} Save changes</Button>
@@ -158,17 +160,17 @@ export default function MappingDetail() {
           </div>
 
           <Card className="border-destructive/40">
-            <CardHeader><CardTitle className="text-base text-destructive">Danger zone</CardTitle><CardDescription>Deleting a mapping removes its API keys and every stored message. Forms posting to it will get 404.</CardDescription></CardHeader>
-            <CardContent><Button variant="destructive" onClick={() => setConfirmDelete(true)}><Trash2 /> Delete mapping</Button></CardContent>
+            <CardHeader><CardTitle className="text-base text-destructive">Danger zone</CardTitle><CardDescription>Removes the form, its keys and every stored message.</CardDescription></CardHeader>
+            <CardContent><Button variant="destructive" onClick={() => setConfirmDelete(true)}><Trash2 /> Delete form</Button></CardContent>
           </Card>
         </TabsContent>
       </Tabs>
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>Delete “{m.name}”?</AlertDialogTitle><AlertDialogDescription>This permanently deletes the mapping, its API keys and all stored messages.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogHeader><AlertDialogTitle>Delete “{m.name}”?</AlertDialogTitle><AlertDialogDescription>This deletes the form, its keys and all its messages.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={async () => { await remove.mutateAsync(undefined as never); qc.removeQueries({ queryKey: ["mapping", id] }); toast.success("Mapping deleted"); navigate("/mappings"); }}>Delete</AlertDialogAction></AlertDialogFooter>
+            <AlertDialogAction onClick={async () => { await remove.mutateAsync(undefined as never); qc.removeQueries({ queryKey: ["mapping", id] }); toast.success("Form deleted"); navigate("/mappings"); }}>Delete</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
       <AlertDialog open={!!revoke} onOpenChange={(o) => !o && setRevoke(null)}>

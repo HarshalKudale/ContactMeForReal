@@ -1,6 +1,6 @@
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, Inbox, Mail, Settings, ShieldCheck, LogOut, Workflow, Plus, MailCheck } from "lucide-react";
+import { LayoutDashboard, Inbox, Mail, Settings, ShieldCheck, LogOut, Workflow, Plus } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger,
@@ -13,26 +13,24 @@ import { api, useMappings, useSession } from "@/lib/api";
 
 const nav = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/mappings", label: "Mappings", icon: Workflow },
+  { to: "/mappings", label: "Forms", icon: Workflow },
   { to: "/messages", label: "Messages", icon: Inbox },
-  { to: "/addresses", label: "Verified emails", icon: MailCheck },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 const titles: [RegExp, string][] = [
-  [/^\/mappings\/new/, "New mapping"], [/^\/mappings\/.+/, "Mapping"], [/^\/mappings/, "Mappings"], [/^\/messages/, "Messages"],
-  [/^\/addresses/, "Verified emails"], [/^\/setup/, "Setup"], [/^\/settings/, "Settings"], [/^\//, "Overview"],
+  [/^\/mappings\/new/, "New form"], [/^\/mappings\/.+/, "Form"], [/^\/mappings/, "Forms"], [/^\/messages/, "Messages"],
+   [/^\/settings/, "Settings"], [/^\//, "Overview"],
 ];
 
 function AppSidebar() {
   const { data: session } = useSession();
   const { data } = useMappings();
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const logout = async () => {
     await api("/logout", { method: "POST", body: {} }).catch(() => {});
     qc.clear();
-    navigate("/login");
+    window.location.assign("/"); // full reload: guarantees no signed-in state survives
   };
   return (
     <Sidebar collapsible="icon">
@@ -71,7 +69,7 @@ function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
-          <SidebarGroupLabel>Your mappings</SidebarGroupLabel>
+          <SidebarGroupLabel>Your forms</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {(data?.mappings ?? []).slice(0, 8).map((m) => (
@@ -90,7 +88,7 @@ function AppSidebar() {
               ))}
               <SidebarMenuItem>
                 <NavLink to="/mappings/new">
-                  <SidebarMenuButton tooltip="New mapping" asChild className="text-muted-foreground"><span><Plus /><span>New mapping</span></span></SidebarMenuButton>
+                  <SidebarMenuButton tooltip="New form" asChild className="text-muted-foreground"><span><Plus /><span>New form</span></span></SidebarMenuButton>
                 </NavLink>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -130,7 +128,7 @@ export function AppShell() {
           <Separator orientation="vertical" className="mr-2 h-4" />
           <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
           <div className="ml-auto flex items-center gap-1">
-            <Button asChild size="sm"><NavLink to="/mappings/new"><Plus /> New mapping</NavLink></Button>
+            <Button asChild size="sm"><NavLink to="/mappings/new"><Plus /> New form</NavLink></Button>
             <ThemeToggle />
           </div>
         </header>

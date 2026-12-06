@@ -6,7 +6,6 @@ export function IntegrationGuide({ mapping, baseUrl, apiKey }: { mapping: Mappin
   const url = `${baseUrl}/v1/send/${mapping.slug}`;
   const key = apiKey ?? "cmfr_YOUR_API_KEY";
   const hp = mapping.honeypot_field;
-  const origin = mapping.allowed_origins[0] ?? "https://your-site.com";
 
   if (mapping.mode === "server") {
     return (
@@ -22,14 +21,14 @@ export function IntegrationGuide({ mapping, baseUrl, apiKey }: { mapping: Mappin
     );
   }
 
-  const html = `<form action="${url}" method="POST">\n  <input name="name" placeholder="Your name" required>\n  <input name="${mapping.reply_to_field || "email"}" type="email" placeholder="Email" required>\n  <textarea name="message" required></textarea>\n${hp ? `\n  <!-- honeypot: hidden from humans, bots fill it -->\n  <input name="${hp}" tabindex="-1" autocomplete="off" aria-hidden="true"\n         style="position:absolute;left:-9999px">\n` : ""}${mapping.turnstile_enabled ? `\n  <div class="cf-turnstile" data-sitekey="YOUR_SITE_KEY"></div>\n  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>\n` : ""}\n  <input type="hidden" name="_redirect" value="${origin}/thanks">\n  <button>Send</button>\n</form>`;
+  const html = `<form action="${url}" method="POST">\n  <input name="name" placeholder="Your name" required>\n  <input name="${mapping.reply_to_field || "email"}" type="email" placeholder="Email" required>\n  <textarea name="message" required></textarea>\n${hp ? `\n  <!-- spam trap: leave empty -->\n  <input name="${hp}" tabindex="-1" autocomplete="off" aria-hidden="true"\n         style="position:absolute;left:-9999px">\n` : ""}${mapping.turnstile_enabled ? `\n  <div class="cf-turnstile" data-sitekey="YOUR_SITE_KEY"></div>\n  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>\n` : ""}\n  <button>Send</button>\n</form>`;
   const js = `const form = document.querySelector("form");\nform.addEventListener("submit", async (e) => {\n  e.preventDefault();\n  const res = await fetch("${url}", {\n    method: "POST",\n    headers: { "Content-Type": "application/json" },\n    body: JSON.stringify(Object.fromEntries(new FormData(form))),\n  });\n  const data = await res.json();\n  if (!data.ok) alert(data.error.message);   // 422 messages are safe to show\n});`;
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm"><span className="font-semibold text-primary">POST</span><span className="min-w-0 flex-1 truncate">{url}</span><CopyButton value={url} label="URL" /></div>
       <Tabs defaultValue="html">
         <TabsList><TabsTrigger value="html">Plain HTML form</TabsTrigger><TabsTrigger value="fetch">fetch()</TabsTrigger></TabsList>
-        <TabsContent value="html"><CodeBlock title="html" code={html} /><p className="mt-2 text-xs text-muted-foreground"><code>_redirect</code> must be on an allowed origin; without it visitors see a small “Thanks” page.</p></TabsContent>
+        <TabsContent value="html"><CodeBlock title="html" code={html} /></TabsContent>
         <TabsContent value="fetch"><CodeBlock title="javascript" code={js} /></TabsContent>
       </Tabs>
     </div>

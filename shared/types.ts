@@ -119,24 +119,7 @@ export interface InstanceInfo {
   auth_mode: "password" | "access";
   base_url: string;
   default_retention_days: number;
-  cloudflare: { token_configured: boolean; token_source: "env" | "dashboard" | null; account_id: string | null; account_name: string | null };
   mappings: number;
-}
-
-export interface DestinationAddress {
-  id: string;
-  email: string;
-  verified: boolean;
-  created: string | null;
-  verified_at: string | null;
-  /** Mapping names currently delivering to this address. */
-  used_by: string[];
-}
-
-export interface SendingDomain {
-  name: string;
-  zone: string;
-  enabled: boolean;
 }
 
 export interface AnalyticsPoint {

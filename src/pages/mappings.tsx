@@ -12,15 +12,14 @@ export default function Mappings() {
   return (
     <>
       <PageHeader
-        title="Mappings"
-        description="One mapping per workflow: its own sender, receiver, callers and filters."
-        actions={<Button asChild><Link to="/mappings/new"><Plus /> New mapping</Link></Button>}
+        title="Forms"
+        actions={<Button asChild><Link to="/mappings/new"><Plus /> New form</Link></Button>}
       />
       {isLoading ? <div className="grid gap-4 md:grid-cols-2">{[0, 1].map((i) => <Skeleton key={i} className="h-44" />)}</div> : null}
       {data && data.mappings.length === 0 && (
         <Card><CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-          <p className="text-muted-foreground">No mappings yet.</p>
-          <Button asChild><Link to="/mappings/new"><Plus /> Create your first mapping</Link></Button>
+          <p className="text-muted-foreground">No forms yet.</p>
+          <Button asChild><Link to="/mappings/new"><Plus /> Create your first form</Link></Button>
         </CardContent></Card>
       )}
       <div className="grid gap-4 md:grid-cols-2">

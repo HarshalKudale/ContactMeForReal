@@ -25,7 +25,7 @@ service, no third party and no SaaS in the middle.
 - **Mappings** — one per workflow (contact form, support request, bug report…). Each has its own sender address on your domain, its own verified receiver, its own callers, limits and filters.
 - **Ingest API** — `POST /v1/send/:slug`, accepts JSON, `application/x-www-form-urlencoded` or `multipart/form-data` (so a plain HTML `<form>` works).
 - **Every submission stored in D1** and visible in the dashboard: payload, status (sent / failed / filtered / honeypot), Cloudflare error code, origin, country, timing. Resend failed ones with a click.
-- **Onboarding wizard** — pick the sender domain and verified receiver *from your account* (via the Cloudflare API), set who may call it, then prove it works: a 6-digit code is emailed to the receiver and you type it back. Only then is the mapping saved.
+- **Guided setup** — a five-step timeline (form, sender, inbox, test, live). A 6-digit code emailed to your inbox proves it works before the form goes live.
 - **Analytics** — overall and per mapping: volume over time, delivery rate, blocked spam, top origins/countries/errors.
 - **shadcn/ui dashboard** with light/dark mode.
 
@@ -39,12 +39,16 @@ service, no third party and no SaaS in the middle.
 
    That is the only input. Everything else is set up from the dashboard (retention under *Settings*) or, for Zero Trust, as Worker variables afterwards — see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run; `migrations/` stays the source of truth). Old records are purged by the Worker itself (at most every 12 h, piggybacking on traffic) — no cron needed.
-2. Open your Worker URL and sign in. The **Setup** page lists what to do once in Cloudflare and then walks you through your first mapping:
-   1. **Onboard a sending domain**: *Compute → Email Service → Email Sending → Onboard Domain*.
-   2. **Verify the inbox that receives messages**: *Email Service → Email Routing → Destination addresses*, then click the link Cloudflare emails you.
-   3. **Create your first mapping** with the wizard. It proves sender and receiver work by emailing you a 6-digit code.
+2. Open your Worker URL and sign in. A five-step timeline takes you from nothing to a working form:
+   1. **Your form** — name it and enter your website.
+   2. **Sender** — the domain emails come from (prefilled from your website).
+   3. **Inbox** — where messages arrive.
+   4. **Test** — we email a 6-digit code to the inbox; type it in.
+   5. **Live** — copy the snippet into your site.
 
-   Optional: **Autofill from your Cloudflare account** (Setup page or *Settings*). Cloudflare doesn't document a one-click sign-in for self-hosted apps, so this takes an API token you create at *My Profile → API Tokens* (**Account › Email Routing Addresses › Edit**, **Zone › Zone › Read**, **Zone › Email Sending › Read**). It's checked against Cloudflare and stored in the Worker's D1 database. With it, the dashboard detects your domains and inboxes and can add inboxes for you; without it you type them. (A `CF_API_TOKEN` Worker secret works too and takes precedence.)
+   Two one-time things happen in Cloudflare, each a button in the timeline: set the domain up under *Email Service → Email Sending*, and verify the inbox under *Email Routing → Destination addresses*. If something is missing, the test step says which.
+
+**Your own domain.** After deploying, *Settings → Your address → Use your own domain* opens the Worker's domain settings in Cloudflare. Forms and snippets switch to the new address automatically. You can also try putting it in the deploy command field when deploying: `npm run deploy -- --domain forms.example.com` (needs a domain in your Cloudflare account; not verified against the deploy form).
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid — this template deliberately only ever sends to the receiver you confirmed.
 
@@ -123,7 +127,7 @@ Locally, `send_email` is simulated: wrangler logs each message (including confir
 ## Layout
 
 ```
-worker/      Hono Worker: ingest, admin API, auth, filters, mail, Cloudflare API client
+worker/      Hono Worker: ingest, admin API, auth, filters, mail, self-migrating schema
 src/         React dashboard (Vite, Tailwind v4, shadcn/ui, Recharts, TanStack Query)
 shared/      Types shared by both
 migrations/  D1 schema

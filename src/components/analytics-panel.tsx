@@ -90,7 +90,7 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
             <div className="grid gap-4 lg:grid-cols-2">
               {!mappingId && (
                 <Card>
-                  <CardHeader><CardTitle className="text-base">By mapping</CardTitle><CardDescription>Outcome per mapping</CardDescription></CardHeader>
+                  <CardHeader><CardTitle className="text-base">By form</CardTitle></CardHeader>
                   <CardContent>
                     {a.by_mapping.every((m) => m.sent + m.failed + m.filtered + m.honeypot === 0) ? (
                       <p className="py-8 text-center text-sm text-muted-foreground">No submissions in this period.</p>
@@ -109,7 +109,7 @@ export function AnalyticsPanel({ mappingId, showBreakdown = true }: { mappingId?
                 </Card>
               )}
               <Card className={mappingId ? "lg:col-span-1" : ""}>
-                <CardHeader><CardTitle className="text-base">Where submissions come from</CardTitle><CardDescription>Top origins and countries</CardDescription></CardHeader>
+                <CardHeader><CardTitle className="text-base">Where messages come from</CardTitle><CardDescription>Top origins and countries</CardDescription></CardHeader>
                 <CardContent className="space-y-5">
                   <Ranked title="Origins" rows={a.top_origins.map((o) => [o.origin.replace(/^https?:\/\//, ""), o.count])} />
                   <Ranked title="Countries" rows={a.top_countries.map((o) => [o.country, o.count])} />

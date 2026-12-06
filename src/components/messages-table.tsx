@@ -24,7 +24,7 @@ const HINTS: Record<string, string> = {
   E_RECIPIENT_SUPPRESSED: "The receiver is on Cloudflare's suppression list (e.g. after a bounce).",
   honeypot: "A hidden field was filled in — almost certainly a bot. Nothing was sent.",
   blocked_keyword: "A blocked keyword matched the content.",
-  too_many_links: "More links than the mapping allows.",
+  too_many_links: "More links than this form allows.",
   missing_field: "A required field was missing.",
   invalid_email: "The reply-to field wasn't a valid email address.",
 };
@@ -37,7 +37,7 @@ export function MessagesTable({ messages, showMapping = false, loading }: { mess
         <TableHeader>
           <TableRow>
             <TableHead className="w-[110px]">Status</TableHead>
-            {showMapping && <TableHead>Mapping</TableHead>}
+            {showMapping && <TableHead>Form</TableHead>}
             <TableHead>Subject / sender</TableHead>
             <TableHead className="hidden md:table-cell">Delivered to</TableHead>
             <TableHead className="w-[110px] text-right">When</TableHead>
@@ -107,7 +107,7 @@ function MessageSheet({ message: m, onClose }: { message: MessageRecord | null; 
                   <dt className="text-muted-foreground">Delivered to</dt><dd className="break-all">{m.receiver_email}</dd>
                   {m.reply_to && (<><dt className="text-muted-foreground">Reply-To</dt><dd className="break-all">{m.reply_to}</dd></>)}
                   <dt className="text-muted-foreground">Auth</dt><dd className="flex items-center gap-1">{m.auth_via === "api_key" ? <KeyRound className="size-3.5" /> : <Globe className="size-3.5" />}{m.auth_via ?? "—"}</dd>
-                  {m.origin && (<><dt className="text-muted-foreground">Origin</dt><dd className="break-all">{m.origin}</dd></>)}
+                  {m.origin && (<><dt className="text-muted-foreground">Website</dt><dd className="break-all">{m.origin}</dd></>)}
                   {m.country && (<><dt className="text-muted-foreground">Country</dt><dd>{m.country}</dd></>)}
                   {m.visitor_hash && (<><dt className="text-muted-foreground">Visitor</dt><dd className="font-mono text-xs">{m.visitor_hash}</dd></>)}
                   {m.duration_ms != null && (<><dt className="text-muted-foreground">Duration</dt><dd>{m.duration_ms} ms</dd></>)}
