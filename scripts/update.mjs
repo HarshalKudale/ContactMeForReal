@@ -148,7 +148,7 @@ try {
   say("\nNext:");
   say("  1. Review:   git diff");
   say("  2. Publish:  git add -A && git commit -m \"Update ContactMeForReal\" && git push");
-  say("Pushing rebuilds your Worker. Your inboxes, messages and settings are untouched.");
+  say("Pushing rebuilds your Worker. Your database stays yours; read “Updating” in the README for changes that remove data.");
   say("Anything you edited yourself in these files was replaced; `git diff` shows it, and `git checkout -- <file>` brings it back.");
 } finally {
   rmSync(tmp, { recursive: true, force: true });

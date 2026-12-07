@@ -45,3 +45,9 @@ test("webhooks: the real Worker delivers a signed message.created and message.re
 
   await expect.poll(async () => (await (await request.get(`/api/inboxes/${box.id}`)).json()).inbox.forward_last_status).toBe("ok");
 });
+
+test("a removed address fails clearly instead of answering with the dashboard", async ({ request }) => {
+  const res = await request.post("/v1/send/anything", { data: { message: "hi" } });
+  expect(res.status()).toBe(404);
+  expect((await res.json()).ok).toBe(false);
+});

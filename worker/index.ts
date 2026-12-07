@@ -35,7 +35,8 @@ app.onError((e, c) => {
 // `assets.run_worker_first` is `true` (the array form needs a newer Wrangler than the Deploy to
 // Cloudflare flow parses), so every request lands here: API paths go to Hono, the rest to the SPA.
 function isApiPath(pathname: string): boolean {
-  return pathname.startsWith("/api/") || pathname === "/v1/health" || pathname === "/mcp";
+  // All of /v1, so a form still posting to a removed address gets a clear 404 and not the dashboard's page.
+  return pathname.startsWith("/api/") || pathname.startsWith("/v1/") || pathname === "/mcp";
 }
 
 export default {

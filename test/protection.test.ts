@@ -158,3 +158,13 @@ describe("spam protection on the ingest key", () => {
     expect((await post(capped, { a: 1 }, { key: capped.agent })).status).toBe(201);
   });
 });
+
+describe("an empty post", () => {
+  it("is refused with the ingest key, so it can't slip past the captcha or the filters", async () => {
+    const { box, post, stored } = await setup({ turnstile_secret: "0x-secret", filters: { requiredFields: ["email"] } });
+    for (const [type, body] of [["text/plain", ""], ["text/plain", "   \n"], ["text/markdown", ""], ["application/json", ""], [FORM, ""]]) {
+      expect((await post(box, body, { type })).status, `${type} ${JSON.stringify(body)}`).toBeGreaterThanOrEqual(400);
+    }
+    expect(stored(box)).toHaveLength(0);
+  });
+});
