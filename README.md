@@ -109,7 +109,7 @@ An alert never affects the sender. A failing one is flagged on the inbox with th
 
 #### Cloudflare plan
 
-**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the inbox's *Alerts* tab says what to fix.
+**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the inbox's *Settings → Alerts* says what to fix.
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid.
 
@@ -206,7 +206,7 @@ Then open the Worker URL and create your account. Tables are created and upgrade
 | Instance settings and email copies | You | The owner only |
 | Cloudflare Access | Supported | Ignored (accounts are the gate) |
 
-**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Dashboard access*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email for this, so you pass the link on yourself.
+**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Invites*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email for this, so you pass the link on yourself.
 
 Set `ADMIN_EMAIL` (either mode) and only that address can create the first account.
 

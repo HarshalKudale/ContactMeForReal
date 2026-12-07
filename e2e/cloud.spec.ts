@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CLOUD_URL, EMAIL, PASSWORD, shot, watch } from "./helpers";
+import { CLOUD_URL, EMAIL, logOut, PASSWORD, shot, watch } from "./helpers";
 
 test.use({ baseURL: CLOUD_URL });
 
@@ -21,7 +21,7 @@ test("cloud: the owner invites someone, who gets their own space", async ({ page
   await expect(page).toHaveURL(/\/inboxes$/);
   const ownerProblems = watch(page);
   expect((await page.request.post("/api/inboxes", { data: { name: "Owner queue" } })).status()).toBe(201);
-  await page.goto("/settings?tab=access");
+  await page.goto("/settings?tab=invites");
   await page.getByLabel("Email to invite").fill(ANN);
   await page.getByRole("button", { name: "Create invite" }).click();
   const link = (await page.getByTestId("invite-link").textContent())!;
@@ -57,7 +57,7 @@ test("cloud: the owner invites someone, who gets their own space", async ({ page
 
   // a member gets chat alerts and protection, but email goes through the owner's account, so it isn't offered
   await ann.getByRole("button", { name: "Settings", exact: true }).click();
-  await ann.getByRole("dialog").getByRole("tab", { name: "Alerts" }).click();
+  await ann.getByRole("dialog").getByRole("button", { name: /^Alerts/ }).click();
   await expect(ann.getByRole("button", { name: "Add destination" })).toBeVisible();
   await expect(ann.getByText("Email a copy")).toHaveCount(0);
   await shot(ann, "24b-member-alerts");
@@ -65,12 +65,12 @@ test("cloud: the owner invites someone, who gets their own space", async ({ page
   await ann.goto("/settings");
   await expect(ann.getByText(`Signed in as ${ANN}.`)).toBeVisible();
   await expect(ann.getByText("Change password").first()).toBeVisible();
-  await expect(ann.getByRole("tab")).toHaveCount(0);
+  await expect(ann.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0);
   await shot(ann, "25-member-settings");
   expect((await ann.request.get("/api/admin/instance")).status()).toBe(403);
   expect(annProblems).toEqual([]);
 
-  await ann.getByRole("button", { name: "Sign out" }).click();
+  await logOut(ann);
   await fillAccount(ann, ANN, "Sign in");
   await expect(ann.getByRole("link", { name: /Ann's queue/ })).toBeVisible();
 

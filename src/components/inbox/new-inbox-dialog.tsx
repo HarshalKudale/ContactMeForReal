@@ -32,8 +32,10 @@ function Form({ onCreated }: { onCreated: (id: string) => void }) {
       <Field>
         <FieldLabel htmlFor="queue-name">Name</FieldLabel>
         <Input id="queue-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Support triage" autoFocus maxLength={80} />
-        <FieldDescription>Agents refer to it by a short form of this name.</FieldDescription>
-        {create.error && <FieldError>{create.error.message}</FieldError>}
+        {/* One slot of a fixed height, so an error can't make the dialog grow. */}
+        <div className="h-10">
+          {create.error ? <FieldError className="line-clamp-2">{create.error.message}</FieldError> : <FieldDescription>Agents refer to it by a short form of this name.</FieldDescription>}
+        </div>
       </Field>
       <Button type="submit" className="w-full" disabled={!name.trim() || create.isPending}>{create.isPending && <Loader2 className="animate-spin" />}Create inbox</Button>
     </form>

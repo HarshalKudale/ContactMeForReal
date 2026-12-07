@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { KeyRound, Loader2, PlugZap, Send, SlidersHorizontal } from "lucide-react";
+import { KeyRound, Loader2, PlugZap, Send, SlidersHorizontal, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SectionNav, type Section } from "@/components/section-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
 import { api, useApiMutation, useInstance, useSession } from "@/lib/api";
@@ -50,7 +50,7 @@ function ExportEverything() {
   );
 }
 
-type Tab = "general" | "access" | "cloudflare" | "resend";
+type Tab = "general" | "access" | "invites" | "cloudflare" | "resend";
 
 export default function SettingsPage() {
   const { data: session } = useSession();
@@ -59,7 +59,7 @@ export default function SettingsPage() {
     return (
       <>
         <PageHeader title="Account settings" description={`Signed in as ${session?.email ?? ""}.`} />
-        <ChangePasswordCard />
+        <div className="max-w-2xl"><ChangePasswordCard /></div>
       </>
     );
   }
@@ -68,34 +68,37 @@ export default function SettingsPage() {
 
 function OwnerSettings({ cloud }: { cloud: boolean }) {
   const { data } = useInstance();
-  const [params, setParams] = useSearchParams();
-  const t = params.get("tab");
-  const tab: Tab = t === "cloudflare" || t === "access" || t === "resend" ? t : "general";
+  const [params] = useSearchParams();
   const returnTo = safeReturn(params.get("return"));
   const i = data?.instance;
   if (!i) return <Skeleton className="h-96" />;
+  const sections: (Section & { value: Tab })[] = [
+    { value: "general", title: "General", icon: SlidersHorizontal },
+    { value: "access", title: "Dashboard access", icon: KeyRound },
+    ...(cloud && i.auth_mode !== "access" ? [{ value: "invites" as const, title: "Invites", icon: UserPlus }] : []),
+    { value: "cloudflare", title: "Cloudflare", icon: PlugZap },
+    { value: "resend", title: "Resend", icon: Send },
+  ];
+  const tab: Tab = sections.find((s) => s.value === params.get("tab"))?.value ?? "general";
   return (
     <>
       <PageHeader title="Account settings" description={`Applies to the whole MailLess instance (v${data?.version}). Each inbox has its own settings.`} />
-      <Tabs value={tab} onValueChange={(v) => setParams(v === "general" ? {} : { tab: v }, { replace: true })}>
-        <TabsList>
-          <TabsTrigger value="general" className="gap-1.5"><SlidersHorizontal className="size-3.5" /> General</TabsTrigger>
-          <TabsTrigger value="access" className="gap-1.5"><KeyRound className="size-3.5" /> Dashboard access</TabsTrigger>
-          <TabsTrigger value="cloudflare" className="gap-1.5"><PlugZap className="size-3.5" /> Cloudflare</TabsTrigger>
-          <TabsTrigger value="resend" className="gap-1.5"><Send className="size-3.5" /> Resend</TabsTrigger>
-        </TabsList>
+      <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+        <SectionNav label="Settings sections" param="tab" current={tab} sections={sections} />
 
-        {/* Every tab is a stack of cards: a title, one line saying what it does, then the controls. */}
-        <TabsContent value="general" className="space-y-6 pt-4">
-          <Card>
-            <CardHeader><CardTitle className="text-base">Message retention</CardTitle><CardDescription>How long done and failed messages are kept. Unread and claimed ones are never deleted.</CardDescription></CardHeader>
-            <CardContent><RetentionSetting days={i.default_retention_days} /></CardContent>
-          </Card>
-          <ExportEverything />
-        </TabsContent>
+        {/* Every section is a stack of cards: a title, one line saying what it does, then the controls. */}
+        <div className="min-w-0 max-w-2xl space-y-4">
+          {tab === "general" && (
+            <>
+              <Card>
+                <CardHeader><CardTitle className="text-base">Message retention</CardTitle><CardDescription>How long done and failed messages are kept. Unread and claimed ones are never deleted.</CardDescription></CardHeader>
+                <CardContent><RetentionSetting days={i.default_retention_days} /></CardContent>
+              </Card>
+              <ExportEverything />
+            </>
+          )}
 
-        <TabsContent value="access" className="space-y-6 pt-4">
-          {i.auth_mode === "access" ? (
+          {tab === "access" && (i.auth_mode === "access" ? (
             <Card>
               <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge>Cloudflare Access</Badge></CardTitle><CardDescription>This dashboard is protected by Cloudflare Access, so password sign-in is turned off.</CardDescription></CardHeader>
             </Card>
@@ -104,33 +107,36 @@ function OwnerSettings({ cloud }: { cloud: boolean }) {
               <Card>
                 <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge variant="secondary">{cloud ? "Accounts, invite only" : "One account"}</Badge></CardTitle><CardDescription>{cloud ? "You own this instance. Everyone you invite gets their own inboxes and can't see yours." : "You sign in with your email and password. For single sign-on, put the dashboard behind Cloudflare Access (see “Zero Trust” in the README)."}</CardDescription></CardHeader>
               </Card>
-              {cloud && <InvitesCard />}
               <ChangePasswordCard />
             </>
+          ))}
+
+          {tab === "invites" && <InvitesCard />}
+
+          {tab === "cloudflare" && (
+            <>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">Cloudflare connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
+                  <CardDescription>Only needed for email copies. It lets MailLess see your domains, send from one of them, and verify the addresses that receive copies. Inboxes work without it.</CardDescription>
+                </CardHeader>
+                <CardContent><CloudflareConnect returnTo={returnTo} /></CardContent>
+              </Card>
+              {i.cloudflare.token_configured && <><PlanCard /><VerifiedAddresses /></>}
+            </>
           )}
-        </TabsContent>
 
-        <TabsContent value="cloudflare" className="space-y-6 pt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">Cloudflare connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
-              <CardDescription>Only needed for email copies. It lets MailLess see your domains, send from one of them, and verify the addresses that receive copies. Inboxes work without it.</CardDescription>
-            </CardHeader>
-            <CardContent><CloudflareConnect returnTo={returnTo} /></CardContent>
-          </Card>
-          {i.cloudflare.token_configured && <><PlanCard /><VerifiedAddresses /></>}
-        </TabsContent>
-
-        <TabsContent value="resend" className="space-y-6 pt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">Resend connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
-              <CardDescription>An alternative way to send email copies. Resend sends to any address from a domain you've verified with them, so there are no addresses to verify one by one.</CardDescription>
-            </CardHeader>
-            <CardContent><ResendConnect returnTo={returnTo} /></CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+          {tab === "resend" && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">Resend connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
+                <CardDescription>An alternative way to send email copies. Resend sends to any address from a domain you've verified with them, so there are no addresses to verify one by one.</CardDescription>
+              </CardHeader>
+              <CardContent><ResendConnect returnTo={returnTo} /></CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
     </>
   );
 }

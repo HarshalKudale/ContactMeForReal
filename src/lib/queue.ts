@@ -21,11 +21,15 @@ export const useQueue = (id: string) =>
     queryKey: ["queue", id], queryFn: () => request(`/api/inboxes/${id}`), refetchInterval: 20_000, retry: false,
   });
 
-export const queueMessagesQuery = (id: string, status: QueueStatus) => ({
-  queryKey: ["queue-messages", id, status],
-  queryFn: () => request<{ messages: Message[] }>(`/api/inboxes/${id}/messages?status=${status}&limit=${PAGE_SIZE}`),
+/** `id` null means every inbox of yours. */
+export const queueMessagesQuery = (id: string | null, status: QueueStatus) => ({
+  queryKey: ["queue-messages", id ?? "all", status],
+  queryFn: () => request<{ messages: Message[] }>(`${id ? `/api/inboxes/${id}` : "/api"}/messages?status=${status}&limit=${PAGE_SIZE}`),
   refetchInterval: 20_000,
 });
+
+export const useAllCounts = () =>
+  useQuery<{ counts: Record<QueueStatus, number> }>({ queryKey: ["queue", "all"], queryFn: () => request("/api/messages/counts"), refetchInterval: 20_000 });
 
 export const useQueueMessage = (id: string | null) =>
   useQuery<{ message: Message & { replies: Reply[] } }>({

@@ -54,7 +54,7 @@ export function PayloadView({ message }: { message: Message }) {
   return (
     <div className="space-y-2">
       {body}
-      <div className="flex justify-end"><CopyButton value={payload} label="raw" size="sm" /></div>
+      <div className="flex justify-end"><CopyButton value={payload} label="raw" text /></div>
     </div>
   );
 }

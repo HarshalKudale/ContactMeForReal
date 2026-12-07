@@ -134,14 +134,47 @@ export const repliesOf = async (env: Env, messageId: string) =>
 
 export const withReplies = async (env: Env, message: MessageRow) => ({ ...message, replies: await repliesOf(env, message.id) });
 
+const pageSize = (limit: unknown) => Math.min(100, Math.max(1, Math.floor(Number(limit ?? 50)) || 50));
+
 /** Newest first. */
 export async function listMessages(env: Env, inboxId: string, status: unknown, limit: unknown): Promise<MessageRow[]> {
   const wanted = status === undefined || status === null || status === "" ? null : parseStatus(status);
-  const max = Math.min(100, Math.max(1, Math.floor(Number(limit ?? 50)) || 50));
+  const max = pageSize(limit);
   const rows = await env.DB.prepare(`SELECT * FROM inbox_messages WHERE inbox_id = ?${wanted ? " AND status = ?" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
     .bind(inboxId, ...(wanted ? [wanted] : []), max)
     .all<MessageRow>();
   return rows.results;
+}
+
+/**
+ * One status across all of a user's inboxes, newest first. Each inbox gives up at most `max` rows through its index before
+ * they are merged: filtering on `inbox_id IN (...)` would read and sort the whole history on every refresh.
+ */
+export async function listAllMessages(env: Env, userId: string, status: unknown, limit: unknown): Promise<MessageRow[]> {
+  const wanted = parseStatus(status);
+  const max = pageSize(limit);
+  const rows = await env.DB.prepare(
+    `SELECT m.* FROM inboxes i JOIN inbox_messages m ON m.rowid IN (
+       SELECT rowid FROM inbox_messages WHERE inbox_id = i.id AND status = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+     )
+     WHERE i.user_id = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
+  )
+    .bind(wanted, max, userId, max)
+    .all<MessageRow>();
+  return rows.results;
+}
+
+/**
+ * How many messages are in each status across a user's inboxes. Capped over all of them together, not inbox by inbox, so
+ * the rows read don't grow with the number of inboxes.
+ */
+export async function countAllMessages(env: Env, userId: string): Promise<Record<Status, number>> {
+  const count = (status: Status) =>
+    `(SELECT COUNT(*) FROM (SELECT 1 FROM inbox_messages WHERE inbox_id IN (SELECT id FROM inboxes WHERE user_id = ?) AND status = '${status}' LIMIT ${COUNT_CAP}))`;
+  const row = await env.DB.prepare(`SELECT ${STATUSES.map((s) => `${count(s)} AS ${s}`).join(", ")}`)
+    .bind(...STATUSES.map(() => userId))
+    .first<Record<Status, number>>();
+  return row!;
 }
 
 /** GitHub can't set a title, so name its events by what they are about. */

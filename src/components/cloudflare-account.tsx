@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { ConfirmDialog, type Confirm } from "@/components/inbox/confirm-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { api, useApiMutation, useDestinations, useInstance } from "@/lib/api";
-import type { DestinationAddress, WorkersPlan, WorkersPlanSetting } from "@shared/types";
+import type { WorkersPlan, WorkersPlanSetting } from "@shared/types";
 import { cn } from "@/lib/utils";
 
 const PLAN_LABEL: Record<WorkersPlan, string> = { free: "Workers Free", paid: "Workers Paid" };
@@ -56,7 +56,7 @@ export function VerifiedAddresses() {
   const { data: instance } = useInstance();
   const needsVerifying = instance?.instance.forwarding.plan !== "paid";
   const [email, setEmail] = useState("");
-  const [del, setDel] = useState<DestinationAddress | null>(null);
+  const [confirm, setConfirm] = useState<Confirm>(null);
   const add = useApiMutation((e: string) => api("/cloudflare/destinations", { method: "POST", body: { email: e } }), [["destinations"]]);
   const remove = useApiMutation((id: string) => api(`/cloudflare/destinations/${encodeURIComponent(id)}`, { method: "DELETE" }), [["destinations"]]);
 
@@ -89,7 +89,14 @@ export function VerifiedAddresses() {
                       <TableCell className="font-medium">{a.email}</TableCell>
                       <TableCell>{a.verified ? <Badge variant="outline" className="gap-1 text-emerald-600 dark:text-emerald-400"><ShieldCheck className="size-3" />verified</Badge> : <Badge variant="outline" className="gap-1"><Clock className="size-3" />pending</Badge>}</TableCell>
                       <TableCell className="text-muted-foreground">{a.used_by.length ? a.used_by.join(", ") : "—"}</TableCell>
-                      <TableCell><Button variant="ghost" size="icon-sm" aria-label={`Delete ${a.email}`} onClick={() => setDel(a)}><Trash2 /></Button></TableCell>
+                      <TableCell><Button variant="ghost" size="icon-sm" aria-label={`Delete ${a.email}`} onClick={() => setConfirm({
+                        title: `Remove ${a.email}?`,
+                        text: a.used_by.length
+                          ? <>Inboxes <b>{a.used_by.join(", ")}</b> still forward to it, and on the Free plan those copies will fail until it's verified again. The messages themselves are never affected.</>
+                          : "It will no longer be a verified destination.",
+                        action: "Remove",
+                        run: () => void remove.mutateAsync(a.id).then(() => toast.success("Address removed")).catch((e: Error) => toast.error(e.message)),
+                      })}><Trash2 /></Button></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -99,18 +106,7 @@ export function VerifiedAddresses() {
         </>
       )}
 
-      <AlertDialog open={!!del} onOpenChange={(o) => !o && setDel(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {del?.email}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {del?.used_by.length ? <>Inboxes <b>{del.used_by.join(", ")}</b> still forward to it, and on the Free plan those copies will fail until it's verified again. The messages themselves are never affected. </> : "It will no longer be a verified destination."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={async () => { if (del) { try { await remove.mutateAsync(del.id); toast.success("Address removed"); } catch (e) { toast.error((e as Error).message); } setDel(null); } }}>Remove</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
     </>
   );
 }

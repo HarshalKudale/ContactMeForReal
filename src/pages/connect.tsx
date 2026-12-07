@@ -6,14 +6,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CodeBlock } from "@/components/copy-button";
+import { CodeBlock } from "@/components/code-block";
+import { SectionNav } from "@/components/section-nav";
 import { ConfirmDialog, type Confirm } from "@/components/inbox/confirm-dialog";
 import { CopyLine, InboxKeys, useKeys } from "@/components/inbox/keys";
 import { TagInput } from "@/components/tag-input";
 import { request, useApiMutation } from "@/lib/api";
 import { agentPrompt, curlSnippet, fetchSnippet, formSnippet, keyUrl, mcpCommand, mcpConfig, postUrl, type Target } from "@/lib/connect";
 import { QUEUE_KEYS, useQueue } from "@/lib/queue";
-import { cn } from "@/lib/utils";
 import type { Inbox } from "@shared/types";
 
 type Via = "form" | "code" | "automation" | "github" | "agent" | "mcp" | "keys";
@@ -44,38 +44,27 @@ export default function ConnectPage() {
     : null;
   const missing = !!keys.data && (!keys.data.ingest_key || !keys.data.agent_key);
 
+  // On a desktop the page is exactly as tall as the window: snippets give up room rather than the page scrolling.
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-5xl space-y-6 p-4 md:p-6">
-        <header className="space-y-2">
-          <Button asChild variant="ghost" size="sm" className="-ml-2.5 text-muted-foreground">
-            <Link to={`/inboxes/${inboxId}`}><ArrowLeft />{inbox?.name ?? "Inbox"}</Link>
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:h-full md:min-h-[32rem] md:px-6">
+        <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <Button asChild variant="ghost" size="icon-sm" className="-ml-1.5 text-muted-foreground">
+            <Link to={`/inboxes/${inboxId}`} aria-label={`Back to ${inbox?.name ?? "the inbox"}`}><ArrowLeft /></Link>
           </Button>
-          <h1 className="text-xl font-semibold">Connect {inbox?.name}</h1>
-          <p className="text-sm text-muted-foreground">Use any of these, as many as you like. The snippets already hold this inbox's address and keys.</p>
+          <h1 className="text-lg font-semibold">Connect {inbox?.name}</h1>
         </header>
 
-        <div className="grid items-start gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
-          <nav aria-label="Ways to connect" className="grid grid-cols-2 gap-1 md:grid-cols-1">
-            {WAYS.map((w) => (
-              <Link key={w.via} to={`?via=${w.via}`} replace aria-current={via === w.via ? "page" : undefined}
-                className={cn("flex items-start gap-3 rounded-lg border border-transparent px-3 py-2 outline-none hover:bg-muted/50 focus-visible:border-ring", via === w.via && "border-border bg-muted")}>
-                <w.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{w.title}</span>
-                  <span className="hidden text-xs text-muted-foreground md:block">{w.hint}</span>
-                </span>
-              </Link>
-            ))}
-          </nav>
+        <div className="grid gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+          <SectionNav label="Ways to connect" param="via" current={via} sections={WAYS.map(({ via, ...w }) => ({ value: via, ...w }))} />
 
-          <div className="min-w-0 space-y-4 text-sm">
+          <div data-testid="pane" className="flex min-w-0 flex-col gap-3 text-sm md:min-h-0 [&>*:not([data-slot=code-block])]:shrink-0">
             {missing && via !== "keys" && (
               <p className="rounded-lg border p-3">
                 This inbox was made before keys could be looked up, so some snippets show a placeholder. <Link className="underline underline-offset-4" to="?via=keys" replace>Replace the keys</Link> to fill them in.
               </p>
             )}
-            {!target || !inbox ? <Skeleton className="h-64" /> : <Pane via={via} t={target} inbox={inbox} />}
+            {!target || !inbox ? <Skeleton className="h-64" /> : <Pane key={via} via={via} t={target} inbox={inbox} />}
           </div>
         </div>
       </div>
@@ -106,7 +95,7 @@ function Steps({ children }: { children: ReactNode[] }) {
 }
 
 /** Which websites may post with JavaScript. Saved as you add them. */
-function AllowedSites({ inbox, label, help }: { inbox: Inbox; label: string; help: string }) {
+function AllowedSites({ inbox, label, help }: { inbox: Inbox; label: string; help: ReactNode }) {
   const [sites, setSites] = useState(inbox.allowed_origins);
   const save = useApiMutation((allowed_origins: string[]) => request(`/api/inboxes/${inbox.id}`, { method: "PATCH", body: { allowed_origins } }), QUEUE_KEYS);
   const change = (next: string[]) => {
@@ -146,9 +135,9 @@ function Pane({ via, t, inbox }: { via: Via; t: Target; inbox: Inbox }) {
     return (
       <>
         <Title intro="Paste this into your page. It works without JavaScript, and visitors see a thank-you page.">HTML form</Title>
-        <CodeBlock title="HTML" code={formSnippet(t)} />
+        <CodeBlock sources={[{ label: "HTML", code: formSnippet(t) }]} />
         <AllowedSites inbox={inbox} label="Your website"
-          help='Optional. Other sites are then refused, and you can send visitors to your own page with <input type="hidden" name="_redirect" value="https://example.com/thanks">.' />
+          help={<>Optional. Other sites are then refused, and a hidden <code>_redirect</code> field can send visitors to your own thank-you page.</>} />
         <Protection inboxId={inbox.id} />
       </>
     );
@@ -158,8 +147,7 @@ function Pane({ via, t, inbox }: { via: Via; t: Target; inbox: Inbox }) {
       <>
         <Title intro="Send a POST from anything: JSON, form data, Markdown or plain text, up to 64 KiB.">From your code</Title>
         <Strict inbox={inbox} />
-        <CodeBlock title="curl" code={curlSnippet(t)} />
-        <CodeBlock title="JavaScript" code={fetchSnippet(t)} />
+        <CodeBlock sources={[{ label: "curl", code: curlSnippet(t) }, { label: "JavaScript", code: fetchSnippet(t) }]} />
         <p className="text-muted-foreground">A <code>title</code> or <code>subject</code> field names the message. <code>201</code> means it arrived, <code>429</code> means slow down (60 a minute).</p>
         <AllowedSites inbox={inbox} label="Calling from a web page?" help="Browsers only allow the request from websites listed here. Servers and scripts don't need this." />
       </>
@@ -175,7 +163,7 @@ function Pane({ via, t, inbox }: { via: Via; t: Target; inbox: Inbox }) {
           <CopyLine label="URL" value={postUrl(t)} />
           <CopyLine label="Header" value={`Authorization: Bearer ${t.ingest}`} />
         </div>
-        <CodeBlock title="Body (JSON)" code={`{\n  "title": "New order",\n  "message": "Order 1042 was placed"\n}`} />
+        <CodeBlock sources={[{ label: "Body (JSON)", code: `{\n  "title": "New order",\n  "message": "Order 1042 was placed"\n}` }]} />
         <div className="space-y-2 border-t pt-4">
           <h3 className="font-medium">Only asks for a webhook URL?</h3>
           <CopyLine label="Webhook URL" value={keyUrl(t)} />
@@ -205,9 +193,8 @@ function Pane({ via, t, inbox }: { via: Via; t: Target; inbox: Inbox }) {
   if (via === "agent") {
     return (
       <>
-        <Title intro="Paste this into your agent's instructions. It covers sending messages, claiming work and finishing it.">Agent prompt</Title>
-        <p>It contains the agent key, which can read this inbox. Give it only to agents you trust.</p>
-        <CodeBlock title="Prompt" code={agentPrompt(t)} wrap />
+        <Title intro="Paste this into your agent's instructions. It holds the agent key, which can read this inbox, so give it only to agents you trust.">Agent prompt</Title>
+        <CodeBlock preview sources={[{ label: "Prompt", code: agentPrompt(t) }]} />
       </>
     );
   }
@@ -220,24 +207,15 @@ function Pane({ via, t, inbox }: { via: Via; t: Target; inbox: Inbox }) {
   );
 }
 
-const TOOLS: [string, string][] = [
-  ["list_inboxes, list_messages, get_message", "look around"],
-  ["claim_next_message", "take the oldest waiting message"],
-  ["reply_to_message", "answer on the message"],
-  ["ack_message, nack_message", "finish it, or give it back"],
-  ["send_message", "post a new one"],
-];
+const TOOLS = "list_inboxes, list_messages, get_message, claim_next_message, reply_to_message, ack_message, nack_message, send_message";
 
 function Mcp({ t }: { t: Target }) {
   return (
     <>
       <Title intro="Give an MCP client the inbox as a set of tools.">MCP</Title>
       <CopyLine label="Server URL" value={`${t.base}/mcp`} />
-      <CodeBlock title="Claude Code" code={mcpCommand(t, t.agent)} />
-      <CodeBlock title="Other clients (JSON config)" code={mcpConfig(t, t.agent)} />
-      <ul className="space-y-1">
-        {TOOLS.map(([names, what]) => <li key={names}><code className="text-[13px]">{names}</code> <span className="text-muted-foreground">{what}</span></li>)}
-      </ul>
+      <CodeBlock sources={[{ label: "Claude Code", code: mcpCommand(t, t.agent) }, { label: "Other clients (JSON)", code: mcpConfig(t, t.agent) }]} />
+      <p className="text-muted-foreground">Tools: <code className="text-[13px]">{TOOLS}</code></p>
       <MasterKey />
     </>
   );

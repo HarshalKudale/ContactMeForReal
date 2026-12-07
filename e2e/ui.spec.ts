@@ -5,6 +5,8 @@ import { bearer, makeInbox, send, shot, signIn, sinkHits, SINK, watch, type Box 
 const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const card = (page: Page, columnName: string, title: string) => column(page, columnName).getByTestId("card").filter({ hasText: title });
 const drawer = (page: Page) => page.getByRole("dialog");
+/** A section's heading in the settings panel (its name, then a line of summary). */
+const section = (page: Page, name: string) => drawer(page).getByRole("button", { name: new RegExp(`^${name}`) });
 const closeDrawer = async (page: Page) => { await page.keyboard.press("Escape"); await expect(drawer(page)).toHaveCount(0); };
 
 test("inbox: create, read, reply, board, settings", async ({ page }) => {
@@ -118,7 +120,7 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
 
   // ---- settings ----
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await drawer(page).getByRole("tab", { name: "Keys" }).click();
+  await section(page, "Keys").click();
   await expect(drawer(page).getByTestId("copy-Ingest key")).toHaveText(ingest);
   await expect(drawer(page).getByTestId("copy-Agent key")).toHaveText(agent);
   await shot(page, "07-settings-keys");
@@ -127,7 +129,7 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
   await expect(drawer(page).getByTestId("copy-Ingest key")).not.toHaveText(ingest);
   const rotated = (await drawer(page).getByTestId("copy-Ingest key").textContent())!;
 
-  await drawer(page).getByRole("tab", { name: "Outgoing webhook" }).click();
+  await section(page, "Outgoing webhook").click();
   await drawer(page).getByLabel("Send to (https)").fill("http://insecure.example.com");
   await drawer(page).getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText("Use an https:// address")).toBeVisible();
@@ -135,13 +137,13 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
   await drawer(page).getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText("Webhook saved")).toBeVisible();
   await send(request, { ...box, ingest: rotated }, { title: "Triggers the webhook" });
-  await drawer(page).getByRole("tab", { name: "Keys" }).click();
-  await drawer(page).getByRole("tab", { name: "Outgoing webhook" }).click();
+  await section(page, "Keys").click();
+  await section(page, "Outgoing webhook").click();
   await expect(drawer(page)).toContainText("delivered");
   await shot(page, "08-settings-webhook");
 
-  await drawer(page).getByRole("tab", { name: "General" }).click();
-  await drawer(page).getByLabel("Name").fill("Triage");
+  await section(page, "General").click();
+  await drawer(page).getByLabel("Name", { exact: true }).fill("Triage");
   await drawer(page).getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Triage", exact: true, includeHidden: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -164,7 +166,6 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
 
   // ---- delete ----
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await drawer(page).getByRole("tab", { name: "General" }).click();
   await drawer(page).getByRole("button", { name: "Delete inbox" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete inbox" }).click();
   await expect(page.getByRole("heading", { name: "No inboxes yet" })).toBeVisible();
@@ -182,15 +183,16 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   const box = await makeInbox(request, "Contact form");
   await page.goto(`/inboxes/${box.id}`);
   const settings = drawer(page);
-  const tab = (name: string) => settings.getByRole("tab", { name }).click();
+  const open = (name: string) => section(page, name).click();
   const openSettings = () => page.getByRole("button", { name: "Settings", exact: true }).click();
   const origin = new URL(page.url()).origin;
 
   // ---- a push alert ----
   await openSettings();
-  await tab("Alerts");
+  await open("Alerts");
   await settings.getByRole("button", { name: "Add destination" }).click();
-  const add = page.getByRole("dialog", { name: "Add a destination" });
+  const add = settings.getByRole("form", { name: "Add a destination" });
+  await expect(page.getByRole("dialog")).toHaveCount(1); // the form is in the panel, not on top of it
   await add.getByLabel("Where to?").click();
   await page.getByRole("option", { name: /ntfy/ }).click();
   await add.getByRole("button", { name: "Generate" }).click();
@@ -236,9 +238,9 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
     }, [`${origin}/api/inboxes/${box.id}/messages`, box.ingest, JSON.stringify(body)] as const);
   expect(await fromSite({ message: "before the site is allowed" })).toBe("blocked");
 
-  await tab("Protection");
-  await settings.getByLabel("Allowed websites").fill(SINK);
-  await settings.getByLabel("Allowed websites").press("Enter");
+  await open("Protection");
+  await settings.getByLabel("Allowed websites", { exact: true }).fill(SINK);
+  await settings.getByLabel("Allowed websites", { exact: true }).press("Enter");
   await settings.getByText("Content filters").click();
   await settings.getByLabel("Required fields").fill("email");
   await settings.getByLabel("Required fields").press("Enter");
@@ -261,7 +263,6 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   await page.goto(`/inboxes/${box.id}?settings=general`);
 
   // ---- auto-delete and download ----
-  await tab("General");
   await settings.getByLabel("Delete finished messages after (days)").fill("30");
   await settings.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -284,7 +285,7 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   for (const [name, file] of [["Alerts", "33-alerts-phone"], ["Protection", "34-protection-phone"], ["General", "35-general-phone"]]) {
     await page.goto(`/inboxes/${box.id}?settings=${name.toLowerCase()}`);
-    await expect(settings.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    await expect(section(page, name)).toHaveAttribute("aria-expanded", "true");
     await shot(page, file);
     expect(await settings.evaluate((d) => d.scrollWidth <= d.clientWidth + 1), `${name} fits a phone`).toBe(true);
   }
@@ -293,6 +294,114 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
   await shot(page, "36-account-dark");
+
+  expect(problems).toEqual([]);
+});
+
+test("all inboxes, the account menu, and no screen that scrolls by accident", async ({ page }) => {
+  test.setTimeout(120_000);
+  const problems = watch(page);
+  const request = page.request;
+  await signIn(request);
+  for (const i of (await (await request.get("/api/inboxes")).json()).inboxes) await request.delete(`/api/inboxes/${i.id}`);
+  const sales = await makeInbox(request, "Sales");
+  const ops = await makeInbox(request, "Operations");
+  await send(request, sales, { title: "Quote wanted" });
+  await send(request, ops, { title: "Disk almost full" });
+
+  // ---- everything from every inbox, first in the sidebar and where you land ----
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/inboxes$/);
+  await expect(page.getByRole("heading", { name: "All inboxes" })).toBeVisible();
+  const rows = page.getByRole("main").getByRole("list").getByRole("button");
+  await expect(rows).toHaveText([/Disk almost full.*Operations/, /Quote wanted.*Sales/]);
+  const sidebar = page.locator('[data-slot="sidebar-content"]').getByRole("link");
+  await expect(sidebar).toHaveText(["All inboxes2", "New inbox", "Sales1", "Operations1"]);
+  await shot(page, "60-all-inboxes");
+  await rows.first().click();
+  await drawer(page).getByRole("group", { name: "Status" }).getByRole("button", { name: "Done" }).click();
+  await closeDrawer(page);
+  await expect(rows).toHaveText([/Quote wanted/]);
+  await page.getByRole("radio", { name: "Board" }).click();
+  await expect(card(page, "Done", "Disk almost full")).toContainText("Operations");
+  await shot(page, "61-all-board");
+  await page.getByRole("radio", { name: "Inbox" }).click();
+
+  // ---- the account menu is pinned to the bottom ----
+  const account = page.getByRole("button", { name: "Account menu" });
+  const box = (await account.boundingBox())!;
+  expect(box.y + box.height).toBeGreaterThan(700);
+  await account.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Account settings", "Log out"]);
+  await shot(page, "62-account-menu");
+  await page.getByRole("menuitem", { name: "Account settings" }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+
+  // ---- nothing scrolls that has a known size ----
+  // Every box that actually shows a scrollbar, anywhere on the page.
+  const scrollbars = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((e) => {
+    const s = getComputedStyle(e);
+    const y = e === document.documentElement ? "auto" : s.overflowY;
+    const x = e === document.documentElement ? "auto" : s.overflowX;
+    return (/auto|scroll/.test(y) && e.scrollHeight > e.clientHeight + 1) || (/auto|scroll/.test(x) && e.scrollWidth > e.clientWidth + 1);
+  }).map((e) => e.outerHTML.slice(0, 120)));
+  for (const [width, height] of [[1280, 720], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const via of ["form", "code", "automation", "github", "agent", "mcp", "keys"]) {
+      await page.goto(`/inboxes/${sales.id}/connect?via=${via}`);
+      await expect(page.getByRole("heading", { level: 2 })).toBeVisible();
+      await shot(page, `63-connect-${via}-${height}`);
+      expect(await scrollbars(), `connect ${via} at ${width}x${height}`).toEqual([]);
+      // and nothing is cut off, apart from a snippet that offers to show the rest
+      const cut = await page.getByTestId("pane").evaluate((p) => [...p.children].some((c) => c.getBoundingClientRect().bottom > window.innerHeight + 1));
+      expect(cut, `connect ${via} at ${width}x${height} fits`).toBe(false);
+    }
+    for (const tab of ["general", "access", "resend"]) {
+      await page.goto(`/settings?tab=${tab}`);
+      await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      expect(await scrollbars(), `settings ${tab} at ${width}x${height}`).toEqual([]);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // ---- a short snippet is shown whole; the long prompt is only a preview, and opens whole in a panel ----
+  await page.goto(`/inboxes/${sales.id}/connect?via=form`);
+  await expect(page.locator("pre")).toContainText("</form>");
+  await expect(page.getByRole("button", { name: "View all" })).toHaveCount(0);
+  await page.goto(`/inboxes/${sales.id}/connect?via=agent`);
+  await expect(page.getByRole("button", { name: "View all" })).toBeVisible();
+  expect((await page.locator('[data-slot="code-block"]').boundingBox())!.height).toBeLessThanOrEqual(720 * 0.4 + 1);
+  await page.getByRole("button", { name: "View all" }).click();
+  await expect(drawer(page).locator("pre")).toContainText("## Rules");
+  await shot(page, "64-view-all");
+  await closeDrawer(page);
+
+  // ---- the settings panel keeps its size, whichever section is open ----
+  await page.goto(`/inboxes/${sales.id}?settings=general`);
+  const size = async () => { const b = (await drawer(page).boundingBox())!; return [Math.round(b.width), Math.round(b.height)]; }; // whole pixels: mid slide-in it measures 576.00006
+  await expect(section(page, "General")).toHaveAttribute("aria-expanded", "true");
+  const first = await size();
+  await drawer(page).getByLabel("Description").fill("typed but not saved");
+  for (const name of ["Keys", "Alerts", "Protection", "Outgoing webhook"]) {
+    await section(page, name).click();
+    await expect(section(page, name)).toHaveAttribute("aria-expanded", "true");
+    expect(await size()).toEqual(first);
+    await shot(page, `65-settings-${name.split(" ")[0].toLowerCase()}`);
+  }
+  await section(page, "General").click();
+  await expect(drawer(page).getByLabel("Description")).toHaveValue("typed but not saved");
+  await section(page, "General").click();
+  await shot(page, "66-settings-folded");
+  await closeDrawer(page);
+
+  // ---- on a phone the sidebar gets out of the way ----
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/inboxes");
+  await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+  await shot(page, "67-phone-sidebar");
+  await page.getByRole("dialog").getByRole("link", { name: /Sales/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Sales" })).toBeVisible();
 
   expect(problems).toEqual([]);
 });

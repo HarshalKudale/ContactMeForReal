@@ -3,7 +3,6 @@ import { AlertTriangle, BellRing, CheckCircle2, Loader2, MessageSquare, Plus, Se
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,7 +23,8 @@ const TYPE_ICON: Record<DestinationType, typeof Send> = { discord: MessageSquare
 /** An ntfy.sh topic is public: anyone who knows the name can read it, so the name is the password. */
 const newTopic = () => "mailless-" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("");
 
-function AddDialog({ inboxId, open, onOpenChange }: { inboxId: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+/** In the page rather than a popup: its fields change with the service picked and with the conditions added. */
+function AddForm({ inboxId, onClose }: { inboxId: string; onClose: () => void }) {
   const [type, setType] = useState<DestinationType>("discord");
   const [name, setName] = useState("");
   const [cfg, setCfg] = useState<Record<string, string>>({});
@@ -32,7 +32,6 @@ function AddDialog({ inboxId, open, onOpenChange }: { inboxId: string; open: boo
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
   const create = useApiMutation((body: unknown) => request(`/api/inboxes/${inboxId}/destinations`, { method: "POST", body }), QUEUE_KEYS);
   const set = (k: string, v: string) => { setCfg((c) => ({ ...c, [k]: v })); setError(null); };
-  const reset = () => { setCfg({}); setName(""); setRules([]); setError(null); setType("discord"); };
   const bad = (f: string) => error?.field === f;
 
   const submit = async (e: React.FormEvent) => {
@@ -40,93 +39,88 @@ function AddDialog({ inboxId, open, onOpenChange }: { inboxId: string; open: boo
     try {
       await create.mutateAsync({ type, name, config: cfg, rules });
       toast.success("Destination added");
-      reset();
-      onOpenChange(false);
+      onClose();
     } catch (err) {
       setError({ field: err instanceof ApiError ? err.field : undefined, message: (err as Error).message });
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) reset(); onOpenChange(o); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-        <form onSubmit={submit} className="space-y-4">
-          <DialogHeader>
-            <DialogTitle>Add a destination</DialogTitle>
-            <DialogDescription>New messages are pushed here as they arrive. The inbox keeps every message either way.</DialogDescription>
-          </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="dest-type">Where to?</FieldLabel>
-              <Select value={type} onValueChange={(v) => { setType(v as DestinationType); setCfg({}); setError(null); }}>
-                <SelectTrigger id="dest-type"><SelectValue /></SelectTrigger>
-                <SelectContent>{TYPES.map((t) => <SelectItem key={t.value} value={t.value}>{t.title} · {t.hint}</SelectItem>)}</SelectContent>
-              </Select>
+    <form onSubmit={submit} className="space-y-4 rounded-lg border p-3" aria-labelledby="dest-add-title">
+      <div className="space-y-1">
+        <h4 id="dest-add-title" className="font-medium">Add a destination</h4>
+        <p className="text-muted-foreground">New messages are pushed here as they arrive. The inbox keeps every message either way.</p>
+      </div>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="dest-type">Where to?</FieldLabel>
+          <Select value={type} onValueChange={(v) => { setType(v as DestinationType); setCfg({}); setError(null); }}>
+            <SelectTrigger id="dest-type"><SelectValue /></SelectTrigger>
+            <SelectContent>{TYPES.map((t) => <SelectItem key={t.value} value={t.value}>{t.title} · {t.hint}</SelectItem>)}</SelectContent>
+          </Select>
+        </Field>
+
+        {(type === "discord" || type === "slack") && (
+          <Field data-invalid={bad("url")}>
+            <FieldLabel htmlFor="dest-url">{type === "discord" ? "Webhook URL" : "Incoming webhook URL"}</FieldLabel>
+            <Input id="dest-url" type="password" autoComplete="off" spellCheck={false} placeholder={type === "discord" ? "https://discord.com/api/webhooks/…" : "https://hooks.slack.com/services/…"} value={cfg.url ?? ""} onChange={(e) => set("url", e.target.value)} aria-invalid={bad("url")} />
+            {bad("url") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>{type === "discord" ? "Channel settings → Integrations → Webhooks → New webhook → Copy URL." : "In your Slack app: Incoming Webhooks → Add New Webhook to Workspace → copy the URL."} It's a secret: it's stored encrypted and can't be shown again.</FieldDescription>}
+          </Field>
+        )}
+
+        {type === "telegram" && (
+          <>
+            <Field data-invalid={bad("token")}>
+              <FieldLabel htmlFor="dest-token">Bot token</FieldLabel>
+              <Input id="dest-token" type="password" autoComplete="off" spellCheck={false} placeholder="123456789:AA…" value={cfg.token ?? ""} onChange={(e) => set("token", e.target.value)} aria-invalid={bad("token")} />
+              {bad("token") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Create a bot with @BotFather and paste its token. Stored encrypted.</FieldDescription>}
             </Field>
-
-            {(type === "discord" || type === "slack") && (
-              <Field data-invalid={bad("url")}>
-                <FieldLabel htmlFor="dest-url">{type === "discord" ? "Webhook URL" : "Incoming webhook URL"}</FieldLabel>
-                <Input id="dest-url" type="password" autoComplete="off" spellCheck={false} placeholder={type === "discord" ? "https://discord.com/api/webhooks/…" : "https://hooks.slack.com/services/…"} value={cfg.url ?? ""} onChange={(e) => set("url", e.target.value)} aria-invalid={bad("url")} />
-                {bad("url") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>{type === "discord" ? "Channel settings → Integrations → Webhooks → New webhook → Copy URL." : "In your Slack app: Incoming Webhooks → Add New Webhook to Workspace → copy the URL."} It's a secret: it's stored encrypted and can't be shown again.</FieldDescription>}
-              </Field>
-            )}
-
-            {type === "telegram" && (
-              <>
-                <Field data-invalid={bad("token")}>
-                  <FieldLabel htmlFor="dest-token">Bot token</FieldLabel>
-                  <Input id="dest-token" type="password" autoComplete="off" spellCheck={false} placeholder="123456789:AA…" value={cfg.token ?? ""} onChange={(e) => set("token", e.target.value)} aria-invalid={bad("token")} />
-                  {bad("token") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Create a bot with @BotFather and paste its token. Stored encrypted.</FieldDescription>}
-                </Field>
-                <Field data-invalid={bad("chat_id")}>
-                  <FieldLabel htmlFor="dest-chat">Chat ID</FieldLabel>
-                  <Input id="dest-chat" autoComplete="off" placeholder="-1001234567890 or @mychannel" value={cfg.chat_id ?? ""} onChange={(e) => set("chat_id", e.target.value)} aria-invalid={bad("chat_id")} />
-                  {bad("chat_id") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Add the bot to the chat first, then send it a message so it can reply there.</FieldDescription>}
-                </Field>
-              </>
-            )}
-
-            {type === "ntfy" && (
-              <>
-                <Field data-invalid={bad("topic")}>
-                  <FieldLabel htmlFor="dest-topic">Topic</FieldLabel>
-                  <div className="flex gap-2">
-                    <Input id="dest-topic" autoComplete="off" spellCheck={false} placeholder="a long, hard-to-guess name" value={cfg.topic ?? ""} onChange={(e) => set("topic", e.target.value)} aria-invalid={bad("topic")} />
-                    <Button type="button" variant="outline" onClick={() => set("topic", newTopic())}>Generate</Button>
-                  </div>
-                  {bad("topic") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>On ntfy.sh topics are public: anyone who knows the name can read it, so use a long random one, then subscribe to it in the ntfy app.</FieldDescription>}
-                </Field>
-                <Field data-invalid={bad("server")}>
-                  <FieldLabel htmlFor="dest-server">Server <span className="text-muted-foreground">(optional)</span></FieldLabel>
-                  <Input id="dest-server" autoComplete="off" placeholder="https://ntfy.sh" value={cfg.server ?? ""} onChange={(e) => set("server", e.target.value)} aria-invalid={bad("server")} />
-                  {bad("server") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Leave empty for ntfy.sh, or give your own server's https address.</FieldDescription>}
-                </Field>
-                <Field data-invalid={bad("token")}>
-                  <FieldLabel htmlFor="dest-ntoken">Access token <span className="text-muted-foreground">(optional)</span></FieldLabel>
-                  <Input id="dest-ntoken" type="password" autoComplete="off" placeholder="tk_…" value={cfg.token ?? ""} onChange={(e) => set("token", e.target.value)} aria-invalid={bad("token")} />
-                  {bad("token") && <FieldError>{error!.message}</FieldError>}
-                </Field>
-              </>
-            )}
-
-            <Field>
-              <FieldLabel htmlFor="dest-name">Name <span className="text-muted-foreground">(optional)</span></FieldLabel>
-              <Input id="dest-name" placeholder={TYPES.find((t) => t.value === type)!.title} value={name} onChange={(e) => setName(e.target.value)} />
+            <Field data-invalid={bad("chat_id")}>
+              <FieldLabel htmlFor="dest-chat">Chat ID</FieldLabel>
+              <Input id="dest-chat" autoComplete="off" placeholder="-1001234567890 or @mychannel" value={cfg.chat_id ?? ""} onChange={(e) => set("chat_id", e.target.value)} aria-invalid={bad("chat_id")} />
+              {bad("chat_id") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Add the bot to the chat first, then send it a message so it can reply there.</FieldDescription>}
             </Field>
-            <Field>
-              <FieldLabel>Send only when</FieldLabel>
-              <MatchRulesEditor rules={rules} onChange={setRules} label="Send only when" />
+          </>
+        )}
+
+        {type === "ntfy" && (
+          <>
+            <Field data-invalid={bad("topic")}>
+              <FieldLabel htmlFor="dest-topic">Topic</FieldLabel>
+              <div className="flex gap-2">
+                <Input id="dest-topic" autoComplete="off" spellCheck={false} placeholder="a long, hard-to-guess name" value={cfg.topic ?? ""} onChange={(e) => set("topic", e.target.value)} aria-invalid={bad("topic")} />
+                <Button type="button" variant="outline" onClick={() => set("topic", newTopic())}>Generate</Button>
+              </div>
+              {bad("topic") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>On ntfy.sh topics are public: anyone who knows the name can read it, so use a long random one, then subscribe to it in the ntfy app.</FieldDescription>}
             </Field>
-          </FieldGroup>
-          {error && !error.field && <p className="text-sm text-destructive">{error.message}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={create.isPending}>{create.isPending && <Loader2 className="animate-spin" />} Add destination</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            <Field data-invalid={bad("server")}>
+              <FieldLabel htmlFor="dest-server">Server <span className="text-muted-foreground">(optional)</span></FieldLabel>
+              <Input id="dest-server" autoComplete="off" placeholder="https://ntfy.sh" value={cfg.server ?? ""} onChange={(e) => set("server", e.target.value)} aria-invalid={bad("server")} />
+              {bad("server") ? <FieldError>{error!.message}</FieldError> : <FieldDescription>Leave empty for ntfy.sh, or give your own server's https address.</FieldDescription>}
+            </Field>
+            <Field data-invalid={bad("token")}>
+              <FieldLabel htmlFor="dest-ntoken">Access token <span className="text-muted-foreground">(optional)</span></FieldLabel>
+              <Input id="dest-ntoken" type="password" autoComplete="off" placeholder="tk_…" value={cfg.token ?? ""} onChange={(e) => set("token", e.target.value)} aria-invalid={bad("token")} />
+              {bad("token") && <FieldError>{error!.message}</FieldError>}
+            </Field>
+          </>
+        )}
+
+        <Field>
+          <FieldLabel htmlFor="dest-name">Name <span className="text-muted-foreground">(optional)</span></FieldLabel>
+          <Input id="dest-name" placeholder={TYPES.find((t) => t.value === type)!.title} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field>
+          <FieldLabel>Send only when</FieldLabel>
+          <MatchRulesEditor rules={rules} onChange={setRules} label="Send only when" />
+        </Field>
+      </FieldGroup>
+      {error && !error.field && <p className="text-sm text-destructive">{error.message}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={create.isPending}>{create.isPending && <Loader2 className="animate-spin" />} Add destination</Button>
+      </div>
+    </form>
   );
 }
 
@@ -178,11 +172,12 @@ export function DestinationsSection({ inboxId, destinations }: { inboxId: string
       ) : (
         <ul className="space-y-3">{destinations.map((d) => <Row key={d.id} d={d} inboxId={inboxId} />)}</ul>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button size="sm" onClick={() => setAdding(true)} disabled={destinations.length >= 5}><Plus /> Add destination</Button>
-        {destinations.length >= 5 && <span className="text-xs text-muted-foreground">5 is the most per inbox.</span>}
-      </div>
-      <AddDialog inboxId={inboxId} open={adding} onOpenChange={setAdding} />
+      {adding ? <AddForm inboxId={inboxId} onClose={() => setAdding(false)} /> : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" onClick={() => setAdding(true)} disabled={destinations.length >= 5}><Plus /> Add destination</Button>
+          {destinations.length >= 5 && <span className="text-xs text-muted-foreground">5 is the most per inbox.</span>}
+        </div>
+      )}
     </div>
   );
 }

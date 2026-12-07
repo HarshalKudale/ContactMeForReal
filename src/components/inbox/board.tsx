@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InboxDot } from "@/components/inbox/inbox-dot";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { timeAgo } from "@/lib/api";
 import { countLabel, leaseLabel, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow } from "@/lib/queue";
@@ -11,9 +12,11 @@ import type { Message, QueueStatus } from "@shared/types";
 const DRAG_TYPE = "application/x-mailless-message";
 
 /** The four statuses as columns. Cards move by dragging, or with the card's menu. */
-export function Board({ columns, counts, onOpen, onMove }: {
+export function Board({ columns, counts, names, onOpen, onMove }: {
   columns: Record<QueueStatus, Message[]>;
   counts: Record<QueueStatus, number>;
+  /** Inbox names, when cards from several inboxes are mixed. */
+  names?: Map<string, string>;
   onOpen: (id: string) => void;
   onMove: (id: string, status: QueueStatus) => void;
 }) {
@@ -47,6 +50,7 @@ export function Board({ columns, counts, onOpen, onMove }: {
               >
                 <button type="button" onClick={() => onOpen(m.id)} className="block w-full space-y-1 rounded-lg p-3 pr-9 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                   <span className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{m.title}</span>
+                  {names && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><InboxDot id={m.inbox_id} /><span className="truncate">{names.get(m.inbox_id)}</span></span>}
                   <span className="block truncate text-xs text-muted-foreground">{[m.source, timeAgo(m.created_at)].filter(Boolean).join(" · ")}</span>
                   {status === "claimed" && (
                     <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">

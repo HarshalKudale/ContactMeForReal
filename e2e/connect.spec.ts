@@ -83,7 +83,8 @@ test("connect: every way in works as written, at any time", async ({ page }) => 
 
   // ---- MCP: connect with the shown config ----
   await open("MCP", "47-connect-mcp");
-  const server = Object.values(JSON.parse(await code(1)).mcpServers)[0] as { url: string; headers: Record<string, string> };
+  await main.getByRole("tab", { name: "Other clients (JSON)" }).click();
+  const server = Object.values(JSON.parse(await code()).mcpServers)[0] as { url: string; headers: Record<string, string> };
   const rpc = async (headers: Record<string, string>) =>
     request.post(server.url, { headers: { ...headers, Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_inboxes", arguments: {} } } });
   expect(await (await rpc(server.headers)).text()).toContain("front-door");

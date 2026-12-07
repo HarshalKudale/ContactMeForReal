@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { EMAIL, PASSWORD, shot, watch } from "./helpers";
+import { EMAIL, logOut, PASSWORD, shot, watch } from "./helpers";
 
 // Runs first (by name): it needs the instance before anyone has an account.
 test("self-hosted: create the one account, sign out, sign in, and nobody else can join", async ({ page }) => {
@@ -20,7 +20,7 @@ test("self-hosted: create the one account, sign out, sign in, and nobody else ca
   await page.goto("/settings?tab=access");
   await expect(page.getByText("One account")).toBeVisible();
   await expect(page.getByText("Invites")).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await logOut(page);
   await expect(page.getByText("Sign in to your dashboard.")).toBeVisible();
   expect(problems).toEqual([]);
 
@@ -38,5 +38,5 @@ test("self-hosted: create the one account, sign out, sign in, and nobody else ca
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/inboxes$/);
   await page.goto("/settings");
-  await expect(page.getByText(EMAIL)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toContainText(EMAIL);
 });

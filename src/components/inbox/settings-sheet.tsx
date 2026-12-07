@@ -1,61 +1,100 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ConfirmDialog, type Confirm } from "@/components/inbox/confirm-dialog";
 import { CopyLine, InboxKeys } from "@/components/inbox/keys";
 import { DestinationsSection } from "@/components/inbox/destinations-section";
 import { Download } from "@/components/inbox/download";
 import { EmailCard } from "@/components/inbox/email-card";
-import { ProtectionTab } from "@/components/inbox/protection-tab";
+import { ProtectionSection } from "@/components/inbox/protection-section";
 import { fmtTime, request, useApiMutation, useSession } from "@/lib/api";
 import { QUEUE_KEYS } from "@/lib/queue";
 import type { Destination, Inbox } from "@shared/types";
 
-export const SETTINGS_TABS = [["general", "General"], ["keys", "Keys"], ["alerts", "Alerts"], ["protection", "Protection"], ["webhook", "Outgoing webhook"]] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
+const SECTIONS = ["general", "keys", "alerts", "protection", "webhook"] as const;
+export type SettingsSection = (typeof SECTIONS)[number];
 
-/** `tab` null means closed. It lives in the address, so connecting an email provider can bring you straight back. */
-export function SettingsDialog({ inbox, destinations, defaultRetention, tab, onTab, onDeleted }: {
-  inbox: Inbox; destinations: Destination[]; defaultRetention: number; tab: SettingsTab | null; onTab: (t: SettingsTab | null) => void; onDeleted: () => void;
-}) {
-  const owner = !!useSession().data?.owner;
+type Props = { inbox: Inbox; destinations: Destination[]; defaultRetention: number; onDeleted: () => void };
+
+/**
+ * An inbox's settings, in a panel on the right: vertical sections, one open at a time. `open` comes from the address
+ * (null: closed; a section's name: that one is expanded), so connecting an email provider can bring you straight back.
+ */
+export function SettingsSheet({ open, onOpen, ...props }: Props & { open: string | null; onOpen: (section: SettingsSection | "all" | null) => void }) {
+  const section = SECTIONS.find((s) => s === open) ?? null;
+  // Kept while the panel slides away, so nothing folds up on the way out.
+  const shown = useRef(section);
+  if (open !== null) shown.current = section;
   return (
-    <Dialog open={!!tab} onOpenChange={(o) => !o && onTab(null)}>
-      <DialogContent className="max-h-[85svh] grid-cols-[minmax(0,1fr)] content-start overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{inbox.name} settings</DialogTitle>
-          <DialogDescription>Slug <code>{inbox.slug}</code></DialogDescription>
-        </DialogHeader>
-        {tab && (
-          <Tabs value={tab} onValueChange={(t) => onTab(t as SettingsTab)} className="min-w-0 gap-4">
-            <TabsList className="h-auto! max-w-full flex-wrap justify-start">
-              {SETTINGS_TABS.map(([value, label]) => <TabsTrigger key={value} value={value} className="h-7 flex-none">{label}</TabsTrigger>)}
-            </TabsList>
-            <TabsContent value="keys" className="space-y-6">
-              <InboxKeys inboxId={inbox.id} />
-              <p className="border-t pt-4"><Link className="underline underline-offset-4" to={`/inboxes/${inbox.id}/connect`}>See how to connect this inbox</Link></p>
-            </TabsContent>
-            <TabsContent value="alerts" className="space-y-6">
-              {owner && <EmailCard inbox={inbox} />}
-              <section className={owner ? "space-y-3 border-t pt-4" : "space-y-3"}>
-                <h3 className="font-medium">Chat and push</h3>
-                <DestinationsSection inboxId={inbox.id} destinations={destinations} />
-              </section>
-            </TabsContent>
-            <TabsContent value="protection"><ProtectionTab inbox={inbox} /></TabsContent>
-            <TabsContent value="webhook"><Webhook inbox={inbox} /></TabsContent>
-            <TabsContent value="general"><General inbox={inbox} defaultRetention={defaultRetention} onDeleted={onDeleted} /></TabsContent>
-          </Tabs>
-        )}
-      </DialogContent>
-    </Dialog>
+    <Sheet open={open !== null} onOpenChange={(o) => !o && onOpen(null)}>
+      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+        <SheetHeader className="border-b pr-12">
+          <SheetTitle>{props.inbox.name} settings</SheetTitle>
+          <SheetDescription>Slug <code>{props.inbox.slug}</code></SheetDescription>
+        </SheetHeader>
+        <Sections section={shown.current} onSection={(s) => onOpen(s ?? "all")} {...props} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function Sections({ section, onSection, inbox, destinations, defaultRetention, onDeleted }: Props & { section: SettingsSection | null; onSection: (s: SettingsSection | null) => void }) {
+  const owner = !!useSession().data?.owner;
+  const qc = useQueryClient();
+  const box = useRef<HTMLDivElement>(null);
+  // A section stays mounted once opened, so folding it away doesn't throw away what you were typing.
+  const [seen, setSeen] = useState(() => new Set(section ? [section] : []));
+  if (section && !seen.has(section)) setSeen(new Set(seen).add(section));
+
+  useEffect(() => {
+    if (!section) return;
+    box.current?.querySelector(`[data-section="${section}"]`)?.scrollIntoView({ block: "nearest" });
+    // These two report on past deliveries, so look at the latest result on opening.
+    if (section === "alerts" || section === "webhook") void qc.invalidateQueries({ queryKey: ["queue", inbox.id] });
+  }, [section, inbox.id, qc]);
+
+  const on = destinations.filter((d) => d.enabled).length;
+  const item = (value: SettingsSection, title: string, summary: string, children: React.ReactNode) => (
+    <AccordionItem value={value}>
+      {/* Named by its title alone: the section below takes this name, and the summary's words would muddle it. */}
+      <AccordionTrigger data-section={value} aria-label={title} aria-describedby={`about-${value}`}>
+        <span className="min-w-0">
+          <span className="block font-medium">{title}</span>
+          <span id={`about-${value}`} className="block truncate text-xs font-normal text-muted-foreground">{summary}</span>
+        </span>
+      </AccordionTrigger>
+      <AccordionContent forceMount>{seen.has(value) && children}</AccordionContent>
+    </AccordionItem>
+  );
+
+  return (
+    <div ref={box} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <Accordion type="single" collapsible value={section ?? ""} onValueChange={(v) => onSection((v || null) as SettingsSection | null)}>
+        {item("general", "General", "Name, lease, auto-delete, download", <General inbox={inbox} defaultRetention={defaultRetention} onDeleted={onDeleted} />)}
+        {item("keys", "Keys", "Look up or replace the ingest and agent keys",
+          <div className="space-y-6">
+            <InboxKeys inboxId={inbox.id} />
+            <p className="border-t pt-4"><Link className="underline underline-offset-4" to={`/inboxes/${inbox.id}/connect`}>See how to connect this inbox</Link></p>
+          </div>)}
+        {item("alerts", "Alerts", [owner && `Email ${inbox.email_enabled ? "on" : "off"}`, `${on} chat or push`].filter(Boolean).join(" · "),
+          <div className="space-y-6">
+            {owner && <EmailCard inbox={inbox} />}
+            <section className={owner ? "space-y-3 border-t pt-4" : "space-y-3"}>
+              <h3 className="font-medium">Chat and push</h3>
+              <DestinationsSection inboxId={inbox.id} destinations={destinations} />
+            </section>
+          </div>)}
+        {item("protection", "Protection", "Spam trap, allowed websites, filters", <ProtectionSection inbox={inbox} />)}
+        {item("webhook", "Outgoing webhook", inbox.forward_url ? `Sends to ${inbox.forward_url}` : "Off", <Webhook inbox={inbox} />)}
+      </Accordion>
+    </div>
   );
 }
 
@@ -69,10 +108,6 @@ function Webhook({ inbox }: { inbox: Inbox }) {
   const [secret, setSecret] = useState("");
   const [generated, setGenerated] = useState<string | null>(null);
   const save = useApiMutation((body: object) => request<{ forward_secret?: string }>(`/api/inboxes/${inbox.id}`, { method: "PATCH", body }), QUEUE_KEYS);
-  // Opening this tab is how you check on deliveries, so fetch the latest result then.
-  const qc = useQueryClient();
-  useEffect(() => { void qc.invalidateQueries({ queryKey: ["queue", inbox.id] }); }, [qc, inbox.id]);
-
   const apply = async (body: object, done: string) => {
     try {
       const r = await save.mutateAsync(body);

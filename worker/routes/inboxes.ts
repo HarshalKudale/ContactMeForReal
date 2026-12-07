@@ -16,7 +16,7 @@ import { page } from "../page";
 import { MAX_BODY_BYTES, PayloadError, cleanLine, readCapped } from "../payload";
 import { parseList, screen, storedFilters } from "../protection";
 import {
-  QueueError, STATUSES, ack, addReply, cappedCount, claimNext, createMessage, getInbox, getMessage, listMessages, nack, newId, optionalText, parseLease,
+  QueueError, STATUSES, ack, addReply, cappedCount, claimNext, countAllMessages, createMessage, getInbox, getMessage, listAllMessages, listMessages, nack, newId, optionalText, parseLease,
   setStatus, withReplies, type ContentType, type InboxRow, type MessageRow, type SenderType,
 } from "../queue";
 import { hit } from "../ratelimit";
@@ -40,6 +40,8 @@ import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "..
  *   POST   /api/inboxes/:inboxId/messages        ingest (ingest or agent key)
  *   GET    /api/inboxes/:inboxId/messages        list ?status=&limit=   (agent key or signed in)
  *   POST   /api/inboxes/:inboxId/claim           take the oldest available message
+ *   GET    /api/messages                         ?status=&limit= across your inboxes (signed in)
+ *   GET    /api/messages/counts                  per status, across your inboxes (signed in)
  *   GET    /api/messages/:id                     one message with its replies
  *   POST   /api/messages/:id/ack | /nack | /replies
  *   PATCH  /api/messages/:id                     set the status by hand (signed in)
@@ -556,6 +558,13 @@ inboxRoutes.post("/:inboxId/claim", async (c) => {
   const message = await claimNext(c.env, inbox, body.worker_id, body.lease_seconds);
   return message ? c.json({ ok: true, message }) : c.body(null, 204);
 });
+
+messageRoutes.get("/", requireUser, async (c) =>
+  c.json({ ok: true, messages: await listAllMessages(c.env, c.get("user").id, c.req.query("status"), c.req.query("limit")) }),
+);
+
+// Before `/:id`, which would otherwise take "counts" for a message.
+messageRoutes.get("/counts", requireUser, async (c) => c.json({ ok: true, counts: await countAllMessages(c.env, c.get("user").id) }));
 
 messageRoutes.get("/:id", async (c) => {
   const { message } = await openMessage(c);

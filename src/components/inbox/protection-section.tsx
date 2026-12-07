@@ -23,7 +23,7 @@ function Lines({ id, label, value, onChange, placeholder }: { id: string; label:
   );
 }
 
-export function ProtectionTab({ inbox }: { inbox: Inbox }) {
+export function ProtectionSection({ inbox }: { inbox: Inbox }) {
   const [origins, setOrigins] = useState(inbox.allowed_origins);
   const [honeypot, setHoneypot] = useState(inbox.honeypot_field);
   const [turnstile, setTurnstile] = useState("");

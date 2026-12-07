@@ -25,6 +25,12 @@ export async function signIn(request: APIRequestContext) {
   expect((await request.post("/api/auth/login", { data })).ok()).toBe(true);
 }
 
+/** Through the account menu at the foot of the sidebar. */
+export async function logOut(page: Page) {
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+}
+
 export interface Box { id: string; slug: string; ingest: string; agent: string }
 
 export async function makeInbox(request: APIRequestContext, name: string): Promise<Box> {
