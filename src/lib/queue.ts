@@ -7,22 +7,24 @@ export const STATUS_ORDER: QueueStatus[] = ["unread", "claimed", "failed", "done
 export const STATUS_LABEL: Record<QueueStatus, string> = { unread: "Unread", claimed: "In progress", failed: "Failed", done: "Done" };
 export const STATUS_DOT: Record<QueueStatus, string> = { unread: "bg-primary", claimed: "bg-sky-500", failed: "bg-destructive", done: "bg-emerald-500" };
 export const PAGE_SIZE = 100;
+/** The server stops counting at 1000. */
+export const countLabel = (n: number) => (n >= 1000 ? "999+" : String(n));
 
 export type QueueListItem = AgentInbox & { unread_count: number };
 
-/** Polled, so unread badges stay live. The count per inbox is an indexed lookup. */
+/** Polled slowly, so unread badges stay live: D1 bills rows read. Anything done here refreshes them at once. */
 export const useQueues = () =>
-  useQuery<{ inboxes: QueueListItem[] }>({ queryKey: ["queues"], queryFn: () => request("/api/inboxes"), refetchInterval: 10_000 });
+  useQuery<{ inboxes: QueueListItem[] }>({ queryKey: ["queues"], queryFn: () => request("/api/inboxes"), refetchInterval: 30_000 });
 
 export const useQueue = (id: string) =>
   useQuery<{ inbox: AgentInbox; counts: Record<QueueStatus, number> }>({
-    queryKey: ["queue", id], queryFn: () => request(`/api/inboxes/${id}`), refetchInterval: 5_000, retry: false,
+    queryKey: ["queue", id], queryFn: () => request(`/api/inboxes/${id}`), refetchInterval: 20_000, retry: false,
   });
 
 export const queueMessagesQuery = (id: string, status: QueueStatus) => ({
   queryKey: ["queue-messages", id, status],
   queryFn: () => request<{ messages: AgentMessage[] }>(`/api/inboxes/${id}/messages?status=${status}&limit=${PAGE_SIZE}`),
-  refetchInterval: 5_000,
+  refetchInterval: 20_000,
 });
 
 export const useQueueMessage = (id: string | null) =>

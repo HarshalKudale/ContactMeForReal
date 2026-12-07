@@ -6,7 +6,7 @@ import { randomToken, sha256Hex } from "../crypto";
 import { maybeRunMaintenance } from "../maintenance";
 import { MAX_BODY_BYTES, PayloadError, cleanLine, readCapped } from "../payload";
 import {
-  QueueError, ack, addReply, claimNext, createMessage, getInbox, getMessage, listMessages, nack, newId, optionalText, parseLease,
+  QueueError, STATUSES, ack, addReply, cappedCount, claimNext, createMessage, getInbox, getMessage, listMessages, nack, newId, optionalText, parseLease,
   setStatus, withReplies, type ContentType, type InboxRow, type MessageRow, type SenderType,
 } from "../queue";
 import { hit } from "../ratelimit";
@@ -171,7 +171,7 @@ inboxRoutes.post("/", requireAdmin, async (c) => {
 inboxRoutes.get("/", requireAdmin, async (c) => {
   const rows = (
     await c.env.DB.prepare(
-      `SELECT i.*, (SELECT COUNT(*) FROM inbox_messages m WHERE m.inbox_id = i.id AND m.status = 'unread') AS unread_count
+      `SELECT i.*, ${cappedCount("i.id", "unread")} AS unread_count
        FROM inboxes i WHERE i.user_id = ? ORDER BY i.created_at, i.rowid`,
     )
       .bind(await adminUserId(c.env))
@@ -182,11 +182,9 @@ inboxRoutes.get("/", requireAdmin, async (c) => {
 
 inboxRoutes.get("/:inboxId", requireAdmin, async (c) => {
   const inbox = await ownInbox(c);
-  const counts = { unread: 0, claimed: 0, done: 0, failed: 0 };
-  const rows = await c.env.DB.prepare("SELECT status, COUNT(*) AS n FROM inbox_messages WHERE inbox_id = ? GROUP BY status")
-    .bind(inbox.id)
-    .all<{ status: keyof typeof counts; n: number }>();
-  for (const r of rows.results) counts[r.status] = r.n;
+  const counts = await c.env.DB.prepare(`SELECT ${STATUSES.map((s) => `${cappedCount("?", s)} AS ${s}`).join(", ")}`)
+    .bind(...STATUSES.map(() => inbox.id))
+    .first();
   return c.json({ ok: true, inbox: publicInbox(inbox), counts });
 });
 

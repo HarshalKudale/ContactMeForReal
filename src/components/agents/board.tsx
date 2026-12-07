@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { timeAgo } from "@/lib/api";
-import { leaseLabel, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow } from "@/lib/queue";
+import { countLabel, leaseLabel, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow } from "@/lib/queue";
 import { cn } from "@/lib/utils";
 import type { AgentMessage, QueueStatus } from "@shared/types";
 
@@ -36,7 +36,7 @@ export function Board({ columns, counts, onOpen, onMove }: {
         >
           <h2 className="flex shrink-0 items-center gap-2 px-3 py-2 text-sm font-medium">
             <span className={cn("size-2 rounded-full", STATUS_DOT[status])} />{STATUS_LABEL[status]}
-            <span className="text-muted-foreground tabular-nums">{counts[status]}</span>
+            <span className="text-muted-foreground tabular-nums">{countLabel(counts[status])}</span>
           </h2>
           <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
             {columns[status].map((m) => (

@@ -348,6 +348,6 @@ migrations/  D1 schema v1 (later versions are in worker/schema.ts: they have to 
 - Cloudflare's per-zone burst limits still apply to forwarded email.
 - The Workers Free plan allows 10 ms CPU/request; the code avoids heavy hashing for that reason (hence the modest PBKDF2 cost on the password hash, 20,000 iterations).
 - Attachments/file uploads are intentionally ignored.
-- Agent inboxes: 64 KiB per message, 60 posts a minute per key, lists show the newest 100 per status. Their messages are **not** removed by the retention setting; delete the inbox to clear them. No real-time stream: claim on a schedule or use a webhook.
+- Agent inboxes: 64 KiB per message, 60 posts a minute per key, 60 replies a minute per inbox (agents and people counted apart), lists show the newest 100 per status, counts stop at 999+, and the dashboard refreshes every 20-30 s (or press Refresh). Their messages are **not** removed by the retention setting; delete the inbox to clear them. No real-time stream: claim on a schedule or use a webhook.
 
 MIT licensed.

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -100,6 +100,9 @@ function Webhook({ inbox }: { inbox: AgentInbox }) {
   const [secret, setSecret] = useState("");
   const [generated, setGenerated] = useState<string | null>(null);
   const save = useApiMutation((body: object) => request<{ forward_secret?: string }>(`/api/inboxes/${inbox.id}`, { method: "PATCH", body }), QUEUE_KEYS);
+  // Opening this tab is how you check on deliveries, so fetch the latest result then.
+  const qc = useQueryClient();
+  useEffect(() => { void qc.invalidateQueries({ queryKey: ["queue", inbox.id] }); }, [qc, inbox.id]);
 
   const apply = async (body: object, done: string) => {
     try {

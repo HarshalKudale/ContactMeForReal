@@ -3,7 +3,7 @@ import { VERSION, type Env } from "./env";
 import { sha256Hex } from "./crypto";
 import { hit } from "./ratelimit";
 import {
-  QueueError, STATUSES, ack, addReply, claimNext, createMessage, getInbox, getMessage, listMessages, nack, requiredText, withReplies,
+  QueueError, STATUSES, ack, addReply, cappedCount, claimNext, createMessage, getInbox, getMessage, listMessages, nack, requiredText, withReplies,
   type Defer, type InboxRow, type MessageRow,
 } from "./queue";
 
@@ -39,7 +39,7 @@ const MESSAGE_ID = text("The message id (msg_…).");
 const WORKER = text("Your worker id, the one you claimed with. Send it so you can't finish work that has since been given to someone else.");
 
 const TOOLS = [
-  { name: "list_inboxes", description: "The inboxes this key can use, with how many messages are unread in each.", inputSchema: object({}) },
+  { name: "list_inboxes", description: "The inboxes this key can use, with how many messages are unread in each (counted up to 1000).", inputSchema: object({}) },
   {
     name: "list_messages",
     description: "Look at messages without claiming them, newest first. Payloads are shortened; use get_message for the whole one.",
@@ -109,7 +109,7 @@ async function runTool(env: Env, defer: Defer, scope: Scope, name: string, args:
   switch (name) {
     case "list_inboxes": {
       const rows = await env.DB.prepare(
-        `SELECT i.id, i.slug, i.name, i.description, (SELECT COUNT(*) FROM inbox_messages m WHERE m.inbox_id = i.id AND m.status = 'unread') AS unread_count
+        `SELECT i.id, i.slug, i.name, i.description, ${cappedCount("i.id", "unread")} AS unread_count
          FROM inboxes i WHERE i.user_id = ?${scope.inboxId ? " AND i.id = ?" : ""} ORDER BY i.created_at, i.rowid`,
       )
         .bind(scope.userId, ...(scope.inboxId ? [scope.inboxId] : []))

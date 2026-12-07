@@ -366,3 +366,32 @@ describe("webhook forwarding", () => {
     expect((await settings(box)).forward_last_status).toBe("failed");
   });
 });
+
+describe("limits", () => {
+  it("stops a reply loop without stopping people from replying", async () => {
+    const box = await makeInbox();
+    const url = `/api/messages/${await send(box)}/replies`;
+    const reply = (who: { key?: string; session?: boolean }) => call("POST", url, { ...who, body: { body: "ping", sender_name: "x" } });
+    for (let i = 0; i < 60; i++) expect((await reply({ key: box.agent })).status).toBe(201);
+    expect((await reply({ key: box.agent })).status).toBe(429);
+    expect((await reply({ session: true })).status).toBe(201);
+  });
+
+  it("stops counting at 1000", async () => {
+    const box = await makeInbox();
+    const insert = raw.prepare("INSERT INTO inbox_messages (id, inbox_id, content_type, payload, created_at, updated_at) VALUES (?, ?, 'text', 'x', 1, 1)");
+    for (let i = 0; i < 1005; i++) insert.run(`msg_${i}`, box.id);
+    expect((await call("GET", `/api/inboxes/${box.id}`, { session: true })).json.counts).toEqual({ unread: 1000, claimed: 0, done: 0, failed: 0 });
+    expect((await call("GET", "/api/inboxes", { session: true })).json.inboxes[0].unread_count).toBe(1000);
+  });
+
+  it("claims the oldest across new messages and expired leases", async () => {
+    const box = await makeInbox();
+    const older = await send(box);
+    const newer = await send(box);
+    raw.prepare("UPDATE inbox_messages SET created_at = 1, status = 'claimed', claimed_by = 'gone', claim_expires_at = 1 WHERE id = ?").run(older);
+    expect((await claim(box)).json.message.id).toBe(older);
+    expect((await claim(box)).json.message.id).toBe(newer);
+    expect((await claim(box)).status).toBe(204);
+  });
+});

@@ -53,9 +53,11 @@ test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
   await expect(visitor.getByRole("heading", { name: "Thanks!" })).toBeVisible();
   await visitor.close();
 
+  const refresh = () => page.getByRole("button", { name: "Refresh" }).click();
   const list = page.getByRole("main").getByRole("list");
-  await expect(list.getByRole("button")).toHaveCount(4, { timeout: 15_000 });
-  await expect(page.getByRole("link", { name: /Support triage/ })).toContainText("4", { timeout: 15_000 });
+  await refresh();
+  await expect(list.getByRole("button")).toHaveCount(4);
+  await expect(page.getByRole("link", { name: /Support triage/ })).toContainText("4");
   await shot(page, "03-list");
 
   // ---- the three renderers ----
@@ -144,7 +146,9 @@ test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
   await drawer(page).getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText("Webhook saved")).toBeVisible();
   await send(request, { ...box, ingest: rotated }, { title: "Triggers the webhook" });
-  await expect(drawer(page)).toContainText("delivered", { timeout: 15_000 });
+  await drawer(page).getByRole("tab", { name: "Connect" }).click();
+  await drawer(page).getByRole("tab", { name: "Webhook" }).click();
+  await expect(drawer(page)).toContainText("delivered");
   await shot(page, "08-settings-webhook");
 
   await drawer(page).getByRole("tab", { name: "General" }).click();

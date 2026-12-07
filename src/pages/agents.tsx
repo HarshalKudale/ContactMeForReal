@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { Inbox as InboxIcon, Kanban, List, SlidersHorizontal } from "lucide-react";
+import { useIsFetching, useQueries, useQueryClient } from "@tanstack/react-query";
+import { Inbox as InboxIcon, Kanban, List, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,8 @@ import { NewInboxDialog } from "@/components/agents/new-inbox-dialog";
 import { SettingsDialog } from "@/components/agents/settings-dialog";
 import { request, timeAgo, useApiMutation } from "@/lib/api";
 import { previewOf, reconcile } from "@/lib/message-queue";
-import { leaseLabel, PAGE_SIZE, QUEUE_KEYS, queueMessagesQuery, STATUS_ORDER, useNow, useQueue, useQueues, type QueueListItem } from "@/lib/queue";
+import { cn } from "@/lib/utils";
+import { countLabel, leaseLabel, PAGE_SIZE, QUEUE_KEYS, queueMessagesQuery, STATUS_ORDER, useNow, useQueue, useQueues, type QueueListItem } from "@/lib/queue";
 import type { AgentMessage, QueueStatus } from "@shared/types";
 
 const VIEW_KEY = "cmfr-agent-view";
@@ -56,6 +57,7 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   const navigate = useNavigate();
   const qc = useQueryClient();
   const queue = useQueue(id);
+  const fetching = useIsFetching({ queryKey: ["queue-messages", id] }) > 0;
   const [settings, setSettings] = useState(false);
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem(VIEW_KEY) === "board" ? "board" : "list"));
   useEffect(() => localStorage.setItem(VIEW_KEY, view), [view]);
@@ -93,6 +95,9 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
           <p className="truncate text-xs text-muted-foreground">{inbox.description ?? inbox.slug}</p>
         </div>
         {inbox.forward_last_status === "failed" && <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setSettings(true)}>Webhook is failing</Button>}
+        <Button variant="ghost" size="icon-sm" aria-label="Refresh" title="Refresh" onClick={() => QUEUE_KEYS.forEach((k) => void qc.invalidateQueries({ queryKey: k }))}>
+          <RefreshCw className={cn(fetching && "animate-spin")} />
+        </Button>
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={view} onValueChange={(v) => v && setView(v as "list" | "board")} aria-label="View">
           <ToggleGroupItem value="list"><List />Inbox</ToggleGroupItem>
           <ToggleGroupItem value="board"><Kanban />Board</ToggleGroupItem>
@@ -108,7 +113,7 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
         <>
           <Tabs value={status} onValueChange={(s) => set({ status: s })} className="shrink-0 border-b px-3 py-2">
             <TabsList>
-              {STATUS_ORDER.map((s) => <TabsTrigger key={s} value={s}>{TAB_LABEL[s]} <span className="text-muted-foreground tabular-nums">{counts[s]}</span></TabsTrigger>)}
+              {STATUS_ORDER.map((s) => <TabsTrigger key={s} value={s}>{TAB_LABEL[s]} <span className="text-muted-foreground tabular-nums">{countLabel(counts[s])}</span></TabsTrigger>)}
             </TabsList>
           </Tabs>
           <MessageList messages={columns[status]} loading={current.isLoading} status={status} total={counts[status]} onOpen={(m) => set({ m })} onSettings={() => setSettings(true)} />
@@ -149,7 +154,7 @@ function MessageList({ messages, loading, status, total, onOpen, onSettings }: {
           </button>
         </li>
       ))}
-      {total > messages.length && <li className="p-3 text-center text-xs text-muted-foreground">Showing the newest {messages.length} of {total}</li>}
+      {total > messages.length && <li className="p-3 text-center text-xs text-muted-foreground">Showing the newest {messages.length} of {countLabel(total)}</li>}
     </ul>
   );
 }

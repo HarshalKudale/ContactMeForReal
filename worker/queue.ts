@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { dispatch } from "./agent-forward";
 import { MAX_BODY_BYTES, cleanLine } from "./payload";
+import { hit } from "./ratelimit";
 
 /**
  * What the agent inbox does, independent of how it was asked: the REST routes and the MCP tools both call these, so
@@ -17,6 +18,13 @@ export type Defer = (work: Promise<unknown>) => void;
 export const MAX_LEASE_SECONDS = 86400;
 export const MAX_NOTE = 10_000;
 export const MAX_REPLY = 20_000;
+const REPLIES_PER_MINUTE = 60;
+/** Counts stop here (shown as "999+"): D1 bills rows read, and a long history must not make every refresh expensive. */
+export const COUNT_CAP = 1000;
+
+/** SQL for a capped count of one inbox's messages in one status. `inbox` is a column or `?`. */
+export const cappedCount = (inbox: string, status: Status) =>
+  `(SELECT COUNT(*) FROM (SELECT 1 FROM inbox_messages WHERE inbox_id = ${inbox} AND status = '${status}' LIMIT ${COUNT_CAP}))`;
 
 export interface InboxRow {
   id: string;
@@ -172,18 +180,23 @@ export async function claimNext(env: Env, inbox: InboxRow, workerId: unknown, le
   const lease = parseLease(leaseSeconds ?? inbox.default_lease_seconds, "lease_seconds");
   // One statement, so it is atomic: D1 runs writes one at a time and two claimers can't get the same row.
   const now = Date.now();
+  // The two kinds of available message are looked up separately so each uses an index: one OR condition would make SQLite
+  // read and sort the inbox's whole history on every claim.
   const message = await env.DB.prepare(
     `UPDATE inbox_messages
      SET status = 'claimed', claimed_by = ?, claim_expires_at = ?, attempts = attempts + 1, updated_at = ?
      WHERE id = (
-       SELECT id FROM inbox_messages
-       WHERE inbox_id = ? AND (status = 'unread' OR (status = 'claimed' AND claim_expires_at < ?))
-       ORDER BY created_at, rowid
+       SELECT id FROM (
+         SELECT * FROM (SELECT id, created_at, rowid AS seq FROM inbox_messages WHERE inbox_id = ? AND status = 'unread' ORDER BY created_at, rowid LIMIT 1)
+         UNION ALL
+         SELECT * FROM (SELECT id, created_at, rowid AS seq FROM inbox_messages WHERE inbox_id = ? AND status = 'claimed' AND claim_expires_at < ? ORDER BY created_at, rowid LIMIT 1)
+       )
+       ORDER BY created_at, seq
        LIMIT 1
      )
      RETURNING *`,
   )
-    .bind(worker, now + lease * 1000, now, inbox.id, now)
+    .bind(worker, now + lease * 1000, now, inbox.id, inbox.id, now)
     .first<MessageRow>();
   return message ? withReplies(env, message) : null;
 }
@@ -244,6 +257,10 @@ export async function addReply(
   const body = requiredText(input.body, "body", MAX_REPLY);
   const name = cleanLine(requiredText(input.sender_name, "sender_name", 100), 100);
   if (input.reopen !== undefined && typeof input.reopen !== "boolean") throw invalid("reopen", "reopen must be true or false");
+  // Two agents subscribed to `message.replied` (or one that answers itself) would otherwise go round forever. People and
+  // agents are counted apart, so such a loop can't stop a person from replying.
+  const rl = await hit(env, `reply:${inbox.id}:${senderType}`, 60);
+  if (rl.count > REPLIES_PER_MINUTE) throw new QueueError(429, "rate_limited", `Too many replies, try again in ${rl.resetIn}s`);
   const reply: ReplyRow = { id: newId("rep"), message_id: messageId, sender_type: senderType, sender_name: name, body, created_at: Date.now() };
   await env.DB.batch([
     env.DB.prepare("INSERT INTO message_replies (id, message_id, sender_type, sender_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)")
