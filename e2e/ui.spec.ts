@@ -1,17 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bearer, send, signIn, type Box } from "./helpers";
-
-const SHOTS = process.env.SHOTS ?? "test-results/shots";
-const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled" });
-
-/** Fails the test on any script error, console error or blocked-by-CSP message. */
-function watch(page: Page) {
-  const problems: string[] = [];
-  page.on("pageerror", (e) => problems.push(e.message));
-  page.on("console", (m) => { if (m.type() === "error") problems.push(`${m.text()} ${m.location().url}`); });
-  page.on("dialog", (d) => { problems.push(`dialog opened: ${d.message()}`); void d.dismiss(); });
-  return problems;
-}
+import { bearer, send, shot, signIn, watch, type Box } from "./helpers";
 
 const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const card = (page: Page, columnName: string, title: string) => column(page, columnName).getByTestId("card").filter({ hasText: title });

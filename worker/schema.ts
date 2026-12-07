@@ -26,6 +26,7 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 7, run: addAgentInbox },
   { version: 8, run: addForwardStatus },
   { version: 9, run: addMasterKey },
+  { version: 10, run: addInvites },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -239,6 +240,19 @@ export async function addForwardStatus(db: D1Database): Promise<void> {
 export async function addMasterKey(db: D1Database): Promise<void> {
   if (!(await columnsOf(db, "users")).has("master_key_hash")) await db.prepare("ALTER TABLE users ADD COLUMN master_key_hash TEXT").run();
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_master_key ON users(master_key_hash)").run();
+}
+
+/** Version 10: cloud mode is invite-only. Only pending invites are kept; accepting one deletes it. */
+export async function addInvites(db: D1Database): Promise<void> {
+  await runStatements(db, [
+    `CREATE TABLE IF NOT EXISTS invites (
+      id         TEXT PRIMARY KEY,
+      email      TEXT NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`,
+  ]);
 }
 
 async function currentVersion(db: D1Database): Promise<number> {

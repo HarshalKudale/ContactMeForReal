@@ -6,12 +6,8 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import type { Analytics, AnalyticsPoint, DestinationAddress, InstanceInfo, KeyScope, MessageRecord, WorkersPlanSetting } from "../../shared/types";
 import { VERSION } from "../env";
-import {
-  authState, changePassword, checkPassword, claimPassword, clearSession, currentSession, issueSession, requireAdmin,
-} from "../auth";
-import { hashPassword, validateNewPassword } from "../password";
-import { hashVisitor, randomToken, sha256Hex, uuid } from "../crypto";
-import { hit } from "../ratelimit";
+import { authState, requireOwner } from "../auth";
+import { randomToken, sha256Hex, uuid } from "../crypto";
 import {
   ValidationError,
   getInboxById,
@@ -24,7 +20,6 @@ import {
 } from "../inboxes";
 import { isEmail } from "../filters";
 import { composeSubmission } from "../mail";
-import { maybeRunMaintenance } from "../maintenance";
 import { getDefaultRetention, setDefaultRetention, setWorkersPlanSetting } from "../settings";
 import { forwardingPlan } from "../plan";
 import { forwardingProblem } from "../forwarding";
@@ -42,82 +37,9 @@ function err(c: { json: (b: unknown, s: number) => Response }, status: number, c
   return c.json({ ok: false, error: { code, message, field } }, status);
 }
 
-// ---- session -------------------------------------------------------------------------------
-
-admin.get("/session", async (c) => {
-  const session = await currentSession(c);
-  if (session.authenticated) c.executionCtx.waitUntil(maybeRunMaintenance(c.env).catch(() => {}));
-  return c.json(session);
-});
-
-/** Throttle password guesses (login and the current password on change): per visitor and instance-wide. */
-async function tooManyAttempts(c: Context<{ Bindings: Env }>, bucket: string): Promise<Response | null> {
-  const who = await hashVisitor(c.env, c.req.header("CF-Connecting-IP") ?? "unknown");
-  const [perIp, global] = await Promise.all([hit(c.env, `${bucket}:${who}`, 900), hit(c.env, `${bucket}:all`, 900)]);
-  if (perIp.count > 10 || global.count > 100) {
-    return c.json({ ok: false, error: { code: "too_many_attempts", message: "Too many attempts. Try again in a few minutes." } }, 429, { "Retry-After": String(perIp.resetIn) });
-  }
-  return null;
-}
-
-admin.post("/login", async (c) => {
-  const state = await authState(c.env);
-  if (state.mode !== "password") return err(c, 400, "not_password_mode", "Password login is not enabled for this instance");
-  const limited = await tooManyAttempts(c, "login");
-  if (limited) return limited;
-  const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
-  const password = typeof body?.password === "string" ? body.password : "";
-  if (!(await checkPassword(state, password))) return err(c, 401, "invalid_credentials", "Incorrect password");
-  await issueSession(c, state.hash!);
-  return c.json({ ok: true });
-});
-
-/**
- * First launch: the first password set wins. An unclaimed instance has no Cloudflare token and can act on nothing, so
- * there is nothing to protect yet; the claim is one atomic insert, so two simultaneous setups can't both win.
- */
-admin.post("/setup", async (c) => {
-  const state = await authState(c.env);
-  if (state.mode !== "setup") return err(c, 409, "already_set_up", "This dashboard already has a password.");
-  const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null;
-  const password = typeof body?.password === "string" ? body.password : "";
-  const problem = validateNewPassword(password);
-  if (problem) return err(c, 400, "weak_password", problem, "password");
-  const hash = await hashPassword(password);
-  if (!(await claimPassword(c.env, hash))) return err(c, 409, "already_set_up", "This dashboard already has a password.");
-  await issueSession(c, hash);
-  return c.json({ ok: true });
-});
-
-admin.post("/logout", async (c) => {
-  clearSession(c);
-  return c.json({ ok: true });
-});
-
-// Everything below requires an authenticated admin.
-admin.use("*", async (c, next) => {
-  const p = new URL(c.req.url).pathname;
-  if (p.endsWith("/session") || p.endsWith("/login") || p.endsWith("/setup") || p.endsWith("/logout")) return next();
-  return requireAdmin(c, next);
-});
-
-admin.post("/password", async (c) => {
-  const state = await authState(c.env);
-  if (state.mode !== "password") return err(c, 400, "not_password_mode", "This dashboard is protected by Cloudflare Access, not a password.");
-  const limited = await tooManyAttempts(c, "login");
-  if (limited) return limited;
-  const body = (await c.req.json().catch(() => null)) as { current?: unknown; password?: unknown } | null;
-  const current = typeof body?.current === "string" ? body.current : "";
-  const password = typeof body?.password === "string" ? body.password : "";
-  if (!(await checkPassword(state, current))) return err(c, 401, "invalid_credentials", "Your current password isn't right.", "current");
-  const problem = validateNewPassword(password);
-  if (problem) return err(c, 400, "weak_password", problem, "password");
-  if (password === current) return err(c, 400, "same_password", "Choose a different password.", "password");
-  const hash = await hashPassword(password);
-  await changePassword(c.env, hash);
-  await issueSession(c, hash); // the old password's sessions stop working; keep this one signed in
-  return c.json({ ok: true });
-});
+// The whole of /api/admin is the owner's: it runs the instance, and the form and webhook inboxes have no `user_id`.
+// Signing in and out lives in /api/auth.
+admin.use("*", requireOwner);
 
 // ---- instance info -------------------------------------------------------------------------
 

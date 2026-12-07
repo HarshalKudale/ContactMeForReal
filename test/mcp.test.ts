@@ -36,7 +36,7 @@ beforeEach(async () => {
   const db = sqliteD1();
   env = { DB: db.d1, ASSETS: {}, EMAIL: {} } as unknown as Env;
   await migrate(db.d1);
-  const setup = await http("/api/admin/setup", { method: "POST", body: JSON.stringify({ password: "correct horse battery" }) });
+  const setup = await http("/api/auth/setup", { method: "POST", body: JSON.stringify({ email: "owner@example.com", password: "correct horse battery" }) });
   cookie = (setup.headers.get("Set-Cookie") ?? "").split(";")[0];
   const make = async (name: string): Promise<Box> => {
     const r = await admin("POST", "/api/inboxes", { name });

@@ -4,6 +4,7 @@ import { useInboxes, useSession } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import Login from "@/pages/login";
 import Setup from "@/pages/setup";
+import Signup, { SignedInAlready } from "@/pages/signup";
 import MailPage from "@/pages/mail";
 import InboxWizard from "@/pages/inbox-wizard";
 import InboxSettings from "@/pages/inbox-settings";
@@ -29,29 +30,47 @@ export default function App() {
   const { data: session, isLoading, error } = useSession();
   if (isLoading) return <Splash />;
   if (error || !session) return <div className="grid min-h-svh place-items-center p-6 text-sm text-destructive">Could not reach the API: {(error as Error)?.message}</div>;
-  if (session.mode === "setup") return <Setup />;
+  const cloud = session.app_mode === "cloud";
+  if (session.mode === "setup") return <Setup cloud={cloud} />;
   if (!session.authenticated) {
     if (session.mode === "access") return <div className="grid min-h-svh place-items-center p-6 text-center text-sm text-muted-foreground">Cloudflare Access did not authenticate this request.<br />Open this page through your Access login, then reload.</div>;
-    return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace />} /></Routes>;
+    return (
+      <Routes>
+        <Route path="/login" element={<Login cloud={cloud} />} />
+        {cloud && <Route path="/signup" element={<Signup />} />}
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
   }
+  // The form and webhook inboxes, and everything about the instance, are the owner's. Others get agent inboxes.
+  const home = session.owner ? "/mail" : "/agents";
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/" replace />} />
-      {/* Full-screen onboarding pages: no mail chrome. */}
-      {/* Old links: Cloudflare setup now lives in Account settings. */}
-      <Route path="/connect" element={<Navigate to="/settings?tab=cloudflare" replace />} />
-      <Route path="/forwarding" element={<Navigate to="/settings?tab=cloudflare" replace />} />
-      <Route path="/inboxes/new" element={<InboxWizard />} />
+      {cloud && <Route path="/signup" element={<SignedInAlready email={session.email} />} />}
+      {session.owner && (
+        <>
+          {/* Old links: Cloudflare setup now lives in Account settings. */}
+          <Route path="/connect" element={<Navigate to="/settings?tab=cloudflare" replace />} />
+          <Route path="/forwarding" element={<Navigate to="/settings?tab=cloudflare" replace />} />
+          {/* Full-screen onboarding pages: no mail chrome. */}
+          <Route path="/inboxes/new" element={<InboxWizard />} />
+        </>
+      )}
       <Route element={<AppShell />}>
-        <Route path="/" element={<Navigate to="/mail" replace />} />
-        <Route path="/mail" element={<FirstRunGate><MailPage /></FirstRunGate>} />
-        <Route path="/mail/starred" element={<MailPage />} />
-        <Route path="/mail/spam" element={<MailPage />} />
-        <Route path="/mail/inbox/:inboxId" element={<MailPage />} />
-        <Route path="/inboxes/:id" element={<InboxSettings />} />
+        <Route path="/" element={<Navigate to={home} replace />} />
+        {session.owner && (
+          <>
+            <Route path="/mail" element={<FirstRunGate><MailPage /></FirstRunGate>} />
+            <Route path="/mail/starred" element={<MailPage />} />
+            <Route path="/mail/spam" element={<MailPage />} />
+            <Route path="/mail/inbox/:inboxId" element={<MailPage />} />
+            <Route path="/inboxes/:id" element={<InboxSettings />} />
+            <Route path="/insights" element={<Insights />} />
+          </>
+        )}
         <Route path="/agents" element={<AgentsPage />} />
         <Route path="/agents/:inboxId" element={<AgentsPage />} />
-        <Route path="/insights" element={<Insights />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

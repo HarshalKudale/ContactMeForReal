@@ -181,10 +181,14 @@ export interface MessageRecord {
 }
 
 export interface SessionInfo {
-  /** `setup`: no password has been chosen yet, so the first-launch setup page is shown. */
+  /** `setup`: there is no owner account yet, so the first-launch page is shown. */
   mode: "password" | "access" | "setup";
+  /** `selfhosted`: one account. `cloud`: the owner invites others. */
+  app_mode: "selfhosted" | "cloud";
   authenticated: boolean;
   email?: string;
+  /** The first account. Only it sees the form and webhook inboxes and the instance settings. */
+  owner?: boolean;
   version: string;
 }
 

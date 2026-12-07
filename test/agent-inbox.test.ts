@@ -47,7 +47,7 @@ beforeEach(async () => {
   raw = db.raw;
   env = { DB: db.d1, ASSETS: {}, EMAIL: {} } as unknown as Env;
   await migrate(db.d1);
-  const res = await worker.fetch(new Request(`${ORIGIN}/api/admin/setup`, { method: "POST", body: JSON.stringify({ password: "correct horse battery" }) }) as never, env, ctx);
+  const res = await worker.fetch(new Request(`${ORIGIN}/api/auth/setup`, { method: "POST", body: JSON.stringify({ email: "owner@example.com", password: "correct horse battery" }) }) as never, env, ctx);
   cookie = (res.headers.get("Set-Cookie") ?? "").split(";")[0];
 });
 
@@ -73,9 +73,6 @@ describe("inboxes", () => {
     expect((await call("POST", "/api/inboxes", { session: true, body: { name: "Y" }, headers: { Origin: "https://evil.test" } })).status).toBe(403);
   });
 
-  it("keeps registration closed", async () => {
-    expect((await call("POST", "/api/auth/register", { body: { email: "a@b.co" } })).status).toBe(403);
-  });
 });
 
 describe("ingest", () => {

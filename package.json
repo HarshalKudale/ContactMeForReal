@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite\"",
+    "dev:cloud": "concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787 --var APP_MODE:cloud\" \"vite\"",
     "dev:worker": "wrangler dev --port 8787",
     "dev:web": "vite",
     "build": "tsc -b && vite build",

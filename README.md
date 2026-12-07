@@ -153,7 +153,7 @@ Under an inbox's **Forward** tab, **Chat and push** can send each new message to
 
 - **Inboxes**: one per form or app, each with its own address (`POST /v1/send/:id`), keys, allowed websites, limits and filters.
 - **A mail client for them**: all-inboxes view, per-inbox view, unread / starred / spam, search, mark all read, reply, delete. Works on a phone.
-- **No Cloudflare token needed to start.** Deploy, set a password, create an inbox, paste the snippet. That's it.
+- **No Cloudflare token needed to start.** Deploy, create your account, create an inbox, paste the snippet. That's it.
 - **Optional forwarding** under each inbox's **Forward** tab. Today that is email, sent with either **Cloudflare Email** or **Resend** (see below). Other destinations can sit next to it later.
 - **Ingest API**: JSON, `application/x-www-form-urlencoded` or `multipart/form-data` (a plain HTML `<form>` works).
 - **Spam protection**: honeypot, Turnstile, origin allow-list, rate limits, daily cap and content filters. Blocked messages go to **Spam**, not to you.
@@ -164,11 +164,11 @@ Under an inbox's **Forward** tab, **Chat and push** can send each new message to
 
 1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database. There are no secrets to enter.
 
-   Everything else is set up from the dashboard (your password on first launch, retention under *Settings*) or, for Zero Trust, as Worker variables afterwards: see [Zero Trust](#gate-the-dashboard-with-zero-trust).
+   Everything else is set up from the dashboard (your account on first launch, retention under *Settings*) or, for Zero Trust, as Worker variables afterwards: see [Zero Trust](#gate-the-dashboard-with-zero-trust).
    The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run). Old messages are purged by the Worker itself (at most every 12 h, piggybacking on traffic): no cron needed.
 2. Open your Worker URL.
 
-   **Choose your password.** The first screen asks you to pick one (at least 12 characters). Do it right after deploying: until a password is set, whoever opens the page first chooses it. An unclaimed dashboard can't do anything harmful, but you'd be locked out of your own instance. The password is stored as a salted hash in your D1 database, and you can change it under *Account settings → Dashboard access*.
+   **Create your account.** The first screen asks for your email and a password (at least 12 characters). Do it right after deploying: until the account exists, whoever opens the page first can claim it. An unclaimed dashboard can't do anything harmful, but you'd be locked out of your own instance. The password is stored as a salted hash in your D1 database, and you can change it under *Account settings → Dashboard access*.
 
    **Create your first inbox.** Name it and enter your website. You get a snippet to paste into your site straight away, and you're live. The last screen asks if you'd also like email copies: *Open inbox* skips it, *Yes, set up email* takes you to the inbox's Email tab.
 
@@ -207,9 +207,25 @@ npx wrangler login
 npm run build && npm run deploy      # creates the D1 database on the first deploy
 ```
 
-Then open the Worker URL and choose a password. Tables are created and upgraded by the Worker itself.
+Then open the Worker URL and create your account. Tables are created and upgraded by the Worker itself.
 
-The instance is **self-hosted** (`APP_MODE=selfhosted`, the default): one admin, and `/api/auth/register` answers 403. A multi-user `cloud` mode is not built. `ADMIN_EMAIL` (optional) only labels the admin's record; sign-in is still the dashboard password or Cloudflare Access.
+## Self-hosted or cloud
+
+`APP_MODE` decides who can have an account.
+
+| | `selfhosted` (default) | `cloud` |
+| --- | --- | --- |
+| Accounts | One: yours | An owner, plus the people they invite |
+| Sign-up | Closes once your account exists | Invite link only |
+| Form and webhook inboxes, instance settings | You | The owner only |
+| Agent inboxes and MCP keys | You | Each account has its own and can't see anyone else's |
+| Cloudflare Access | Supported | Ignored (accounts are the gate) |
+
+**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Dashboard access*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email, so you pass the link on yourself.
+
+Set `ADMIN_EMAIL` (either mode) and only that address can create the first account.
+
+This is deliberately basic: there is no email verification, no password reset by email, no way to remove an account from the dashboard, and no per-account quota. Invite people you trust.
 
 ## Upgrading from ContactMeForReal
 
@@ -299,7 +315,7 @@ Public form endpoints can't be made "secret" — anything in a browser can be co
 | **Forwarded copies: From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
 | **Verified recipients (Workers Free)** | Forwarding copies to an address you don't control: Cloudflare only sends to addresses whose owner clicked its verification link | both |
 
-Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a first-password-wins setup (an unclaimed instance has no token and can't act on anything), login throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes). Form and webhook messages are only ever shown as plain text. In agent inboxes, Markdown is formatted without ever producing HTML: only `http(s)` links, and images become links, so opening a message fetches nothing.
+Dashboard: salted PBKDF2 password hashes in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` sessions bound to the account's hash (changing a password signs that account out elsewhere), a first-account-wins setup (an unclaimed instance has no token and can't act on anything), hashed single-use invites, sign-in throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes). Form and webhook messages are only ever shown as plain text. In agent inboxes, Markdown is formatted without ever producing HTML: only `http(s)` links, and images become links, so opening a message fetches nothing.
 
 ### Gate the dashboard with Zero Trust
 
@@ -311,26 +327,29 @@ If you use [agent inboxes](#agent-inboxes), agents also need to get past Access:
 
 When both are set the Worker verifies the Access JWT's signature, issuer, audience and expiry on every admin request, and password login is disabled.
 
-## Locked out? Reset the password
+## Locked out? Reset a password
 
-If someone else set the password first, or you forgot it, clear it and the setup screen comes back:
+If you forgot the owner password, or someone else claimed the instance first, clear it and the setup screen comes back:
 
 ```bash
-npx wrangler d1 execute DB --remote --command "DELETE FROM settings WHERE key = 'admin_password_hash'"
+npx wrangler d1 execute DB --remote --command "UPDATE users SET password_hash = NULL WHERE id = 'usr_admin'"
 ```
 
-Run it from your project folder (it uses the database in `wrangler.jsonc`). Your inboxes, messages and Cloudflare connection are kept, and every existing session is signed out.
+Run it from your project folder (it uses the database in `wrangler.jsonc`), and create the account again right away. Inboxes, messages and your Cloudflare connection are kept, and the owner's sessions are signed out.
+
+In cloud mode, an invited person who forgot their password has no reset yet. Removing their account (`DELETE FROM users WHERE email = '...'`) and inviting them again works, but **it also deletes their agent inboxes and messages**.
 
 ## Local development
 
 ```bash
 npm install
 npm run dev                       # Worker :8787 (local D1, simulated email) + dashboard :5173
+npm run dev:cloud                 # the same, in cloud mode
 npm test && npm run check
 npm run e2e                       # browser tests against a throwaway local Worker (first: npx playwright install chromium)
 ```
 
-Open <http://localhost:5173>. The first screen asks you to pick a password, and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
+Open <http://localhost:5173>. The first screen asks you to create your account, and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
 
 Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each forwarded message in the terminal and writes it to `.wrangler/tmp/email`. Inboxes themselves work fully offline. Pasting a real Cloudflare token on the Connect page works locally too: domains and verified addresses come from your real account.
 

@@ -35,14 +35,17 @@ const q = <T,>(key: unknown[], path: string, opts?: Partial<UseQueryOptions<T>>)
   useQuery<T>({ queryKey: key, queryFn: () => api<T>(path), ...opts });
 
 export const useSession = () =>
-  useQuery<SessionInfo>({ queryKey: ["session"], queryFn: () => api<SessionInfo>("/session"), retry: false, staleTime: 30_000 });
+  useQuery<SessionInfo>({ queryKey: ["session"], queryFn: () => request<SessionInfo>("/api/auth/session"), retry: false, staleTime: 30_000 });
 
-export const useInstance = () => q<{ instance: InstanceInfo; version: string }>(["instance"], "/instance");
+/** `/api/admin` is the owner's, so nobody else asks it for anything. */
+const useOwner = () => !!useSession().data?.owner;
+
+export const useInstance = () => q<{ instance: InstanceInfo; version: string }>(["instance"], "/instance", { enabled: useOwner() });
 /**
  * Counts per inbox. Not polled: this is a GROUP BY over every message, and D1's free tier bills rows read. It refreshes on
  * window focus, after any change made here, and when the (cheap, indexed) message list notices a new message.
  */
-export const useInboxes = () => q<{ inboxes: InboxWithStats[] }>(["inboxes"], "/inboxes");
+export const useInboxes = () => q<{ inboxes: InboxWithStats[] }>(["inboxes"], "/inboxes", { enabled: useOwner() });
 export const useInbox = (id: string) => q<{ inbox: Inbox; keys: ApiKey[]; destinations: Destination[] }>(["inbox", id], `/inboxes/${id}`);
 
 export const useAnalytics = (range: string, inbox?: string) =>

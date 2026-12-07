@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, request } from "@/lib/api";
 
 const MIN = 12;
 
@@ -22,7 +22,7 @@ export function ChangePasswordCard() {
     if (password !== confirm) return setError({ field: "confirm", message: "The passwords don't match." });
     setBusy(true); setError(null);
     try {
-      await api("/password", { method: "POST", body: { current, password } });
+      await request("/api/auth/password", { method: "POST", body: { current, password } });
       toast.success("Password changed. Other devices have been signed out.");
       setCurrent(""); setPassword(""); setConfirm("");
     } catch (err) {

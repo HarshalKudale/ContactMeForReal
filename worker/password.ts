@@ -9,6 +9,8 @@ import { b64url, b64urlDecode, safeEqual } from "./crypto";
 const enc = new TextEncoder();
 const ITERATIONS = 20_000;
 const MAX_ITERATIONS = 100_000;
+/** A well-formed hash that no password matches. */
+export const NO_ACCOUNT_HASH = `pbkdf2$${ITERATIONS}$${"A".repeat(22)}$${"A".repeat(43)}`;
 
 export const MIN_PASSWORD_LENGTH = 12;
 const MAX_PASSWORD_LENGTH = 200;

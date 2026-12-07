@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
 import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "../agent-forward";
-import { currentSession, isCrossOriginWrite, requireAdmin } from "../auth";
+import { currentUser, isCrossOriginWrite, requireUser } from "../auth";
 import { randomToken, sha256Hex } from "../crypto";
 import { maybeRunMaintenance } from "../maintenance";
 import { MAX_BODY_BYTES, PayloadError, cleanLine, readCapped } from "../payload";
@@ -10,31 +10,29 @@ import {
   setStatus, withReplies, type ContentType, type InboxRow, type MessageRow, type SenderType,
 } from "../queue";
 import { hit } from "../ratelimit";
-import { adminUserId } from "../users";
 import { page } from "./ingest";
 
 /**
  * The agent inbox over REST: anything POSTs a message, agents claim it, work on it, then ack or nack it.
  *
- *   POST   /api/inboxes                          create (admin)
- *   GET    /api/inboxes                          list with counts (admin)
- *   GET    /api/inboxes/:inboxId                 one inbox and its settings (admin)
- *   PATCH  /api/inboxes/:inboxId                 rename, lease, webhook forwarding (admin)
- *   DELETE /api/inboxes/:inboxId                 delete it and everything in it (admin)
- *   POST   /api/inboxes/:inboxId/rotate-key      replace the ingest or agent key (admin)
+ *   POST   /api/inboxes                          create (signed in)
+ *   GET    /api/inboxes                          list with counts (signed in)
+ *   GET    /api/inboxes/:inboxId                 one inbox and its settings (signed in)
+ *   PATCH  /api/inboxes/:inboxId                 rename, lease, webhook forwarding (signed in)
+ *   DELETE /api/inboxes/:inboxId                 delete it and everything in it (signed in)
+ *   POST   /api/inboxes/:inboxId/rotate-key      replace the ingest or agent key (signed in)
  *   POST   /api/inboxes/:inboxId/messages        ingest (ingest or agent key)
- *   GET    /api/inboxes/:inboxId/messages        list ?status=&limit=   (agent key or admin)
+ *   GET    /api/inboxes/:inboxId/messages        list ?status=&limit=   (agent key or signed in)
  *   POST   /api/inboxes/:inboxId/claim           take the oldest available message
  *   GET    /api/messages/:id                     one message with its replies
  *   POST   /api/messages/:id/ack | /nack | /replies
- *   PATCH  /api/messages/:id                     set the status by hand (admin)
+ *   PATCH  /api/messages/:id                     set the status by hand (signed in)
  *
  * Each inbox has two keys, stored as SHA-256 hashes. The **ingest key** can only post, so it is the one that may sit in a
  * URL or a public HTML form (`?key=`). The **agent key** reads and works the queue and is only accepted in a header.
  */
 export const inboxRoutes = new Hono<{ Bindings: Env }>();
 export const messageRoutes = new Hono<{ Bindings: Env }>();
-export const authRoutes = new Hono<{ Bindings: Env }>();
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -70,9 +68,10 @@ async function authorize(c: Ctx, inbox: InboxRow): Promise<SenderType> {
     if (hash === inbox.ingest_key_hash) throw new QueueError(403, "wrong_key_scope", "This is an ingest key. Use the inbox's agent key.");
     throw new QueueError(401, "invalid_api_key", "Invalid API key");
   }
-  if (!(await currentSession(c)).authenticated) throw new QueueError(401, "unauthenticated", "Send the agent key as 'Authorization: Bearer <key>', or sign in.");
+  const user = await currentUser(c);
+  if (!user) throw new QueueError(401, "unauthenticated", "Send the agent key as 'Authorization: Bearer <key>', or sign in.");
   if (isCrossOriginWrite(c)) throw new QueueError(403, "bad_origin", "Cross-origin request blocked");
-  if (inbox.user_id !== (await adminUserId(c.env))) throw new QueueError(404, "not_found", "Inbox not found");
+  if (inbox.user_id !== user.id) throw new QueueError(404, "not_found", "Inbox not found");
   return "human";
 }
 
@@ -89,10 +88,10 @@ async function openMessage(c: Ctx): Promise<{ message: MessageRow; inbox: InboxR
   return { message, inbox, sender: await authorize(c, inbox) };
 }
 
-/** An inbox the signed-in admin owns (routes behind `requireAdmin`). */
+/** An inbox the signed-in user owns (routes behind `requireUser`). */
 async function ownInbox(c: Ctx): Promise<InboxRow> {
   const inbox = await getInbox(c.env, c.req.param("inboxId") ?? "");
-  if (!inbox || inbox.user_id !== (await adminUserId(c.env))) throw new QueueError(404, "not_found", "Inbox not found");
+  if (!inbox || inbox.user_id !== c.get("user").id) throw new QueueError(404, "not_found", "Inbox not found");
   return inbox;
 }
 
@@ -118,33 +117,9 @@ async function jsonBody(c: Ctx): Promise<Record<string, unknown>> {
   throw new QueueError(400, "invalid_json", "Body must be a JSON object");
 }
 
-// ---- auth ----------------------------------------------------------------------------------
-
-authRoutes.post("/register", (c) => {
-  if (c.env.APP_MODE === "cloud") throw new QueueError(501, "not_implemented", "Cloud mode isn't built yet.");
-  throw new QueueError(403, "registration_closed", "Registration is closed on a self-hosted instance.");
-});
-
-/** The master key opens every one of the user's inboxes over MCP. One at a time; shown once. */
-authRoutes.get("/master-key", requireAdmin, async (c) => {
-  const row = await c.env.DB.prepare("SELECT master_key_hash FROM users WHERE id = ?").bind(await adminUserId(c.env)).first<{ master_key_hash: string | null }>();
-  return c.json({ ok: true, set: !!row?.master_key_hash });
-});
-
-authRoutes.post("/master-key", requireAdmin, async (c) => {
-  const key = newKey();
-  await c.env.DB.prepare("UPDATE users SET master_key_hash = ? WHERE id = ?").bind(await sha256Hex(key), await adminUserId(c.env)).run();
-  return c.json({ ok: true, key }, 201);
-});
-
-authRoutes.delete("/master-key", requireAdmin, async (c) => {
-  await c.env.DB.prepare("UPDATE users SET master_key_hash = NULL WHERE id = ?").bind(await adminUserId(c.env)).run();
-  return c.json({ ok: true });
-});
-
 // ---- inboxes -------------------------------------------------------------------------------
 
-inboxRoutes.post("/", requireAdmin, async (c) => {
+inboxRoutes.post("/", requireUser, async (c) => {
   const body = await jsonBody(c);
   const name = typeof body.name === "string" ? cleanLine(body.name, 80) : "";
   if (!name) throw new QueueError(400, "validation", "name is required", "name");
@@ -161,26 +136,26 @@ inboxRoutes.post("/", requireAdmin, async (c) => {
     `INSERT INTO inboxes (id, user_id, slug, name, description, ingest_key_hash, agent_key_hash, default_lease_seconds, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, slug) DO NOTHING`,
   )
-    .bind(id, await adminUserId(c.env), slug, name, description, await sha256Hex(ingest_key), await sha256Hex(agent_key), lease, Date.now())
+    .bind(id, c.get("user").id, slug, name, description, await sha256Hex(ingest_key), await sha256Hex(agent_key), lease, Date.now())
     .run();
   if (!res.meta.changes) throw new QueueError(409, "slug_taken", `You already have an inbox with the slug "${slug}"`, "slug");
   // The only time the keys are ever shown.
   return c.json({ ok: true, inbox: publicInbox((await getInbox(c.env, id))!), ingest_key, agent_key }, 201);
 });
 
-inboxRoutes.get("/", requireAdmin, async (c) => {
+inboxRoutes.get("/", requireUser, async (c) => {
   const rows = (
     await c.env.DB.prepare(
       `SELECT i.*, ${cappedCount("i.id", "unread")} AS unread_count
        FROM inboxes i WHERE i.user_id = ? ORDER BY i.created_at, i.rowid`,
     )
-      .bind(await adminUserId(c.env))
+      .bind(c.get("user").id)
       .all<InboxRow & { unread_count: number }>()
   ).results;
   return c.json({ ok: true, inboxes: rows.map((r) => ({ ...publicInbox(r), unread_count: r.unread_count })) });
 });
 
-inboxRoutes.get("/:inboxId", requireAdmin, async (c) => {
+inboxRoutes.get("/:inboxId", requireUser, async (c) => {
   const inbox = await ownInbox(c);
   const counts = await c.env.DB.prepare(`SELECT ${STATUSES.map((s) => `${cappedCount("?", s)} AS ${s}`).join(", ")}`)
     .bind(...STATUSES.map(() => inbox.id))
@@ -188,7 +163,7 @@ inboxRoutes.get("/:inboxId", requireAdmin, async (c) => {
   return c.json({ ok: true, inbox: publicInbox(inbox), counts });
 });
 
-inboxRoutes.patch("/:inboxId", requireAdmin, async (c) => {
+inboxRoutes.patch("/:inboxId", requireUser, async (c) => {
   const inbox = await ownInbox(c);
   const body = await jsonBody(c);
   const next = { ...inbox };
@@ -240,14 +215,14 @@ inboxRoutes.patch("/:inboxId", requireAdmin, async (c) => {
   return c.json({ ok: true, inbox: publicInbox((await getInbox(c.env, inbox.id))!), ...(generated ? { forward_secret: generated } : {}) });
 });
 
-inboxRoutes.delete("/:inboxId", requireAdmin, async (c) => {
+inboxRoutes.delete("/:inboxId", requireUser, async (c) => {
   const inbox = await ownInbox(c);
   await c.env.DB.prepare("DELETE FROM inboxes WHERE id = ?").bind(inbox.id).run(); // messages and replies cascade
   return c.json({ ok: true });
 });
 
 /** The old key stops working at once. */
-inboxRoutes.post("/:inboxId/rotate-key", requireAdmin, async (c) => {
+inboxRoutes.post("/:inboxId/rotate-key", requireUser, async (c) => {
   const inbox = await ownInbox(c);
   const which = (await jsonBody(c)).which;
   if (which !== "ingest" && which !== "agent") throw new QueueError(400, "validation", "which must be ingest or agent", "which");
@@ -340,9 +315,9 @@ messageRoutes.post("/:id/nack", async (c) => {
   return c.json({ ok: true, message: await nack(c.env, message.id, await jsonBody(c)) });
 });
 
-messageRoutes.patch("/:id", requireAdmin, async (c) => {
+messageRoutes.patch("/:id", requireUser, async (c) => {
   const body = await jsonBody(c);
-  const message = await setStatus(c.env, await adminUserId(c.env), c.req.param("id") ?? "", body.status);
+  const message = await setStatus(c.env, c.get("user").id, c.req.param("id") ?? "", body.status);
   if (!message) throw new QueueError(404, "not_found", "Message not found");
   return c.json({ ok: true, message });
 });

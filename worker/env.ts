@@ -22,9 +22,9 @@ export interface Env {
   RESEND_API_KEY?: string;
 
   // Vars
-  /** `selfhosted` (default) or `cloud`. Only `selfhosted` is built: one admin, no public registration. */
+  /** `selfhosted` (default): one account, then sign-up closes. `cloud`: the owner invites everyone else. */
   APP_MODE?: string;
-  /** Optional: the email recorded on the admin's `users` row. Signing in still uses the dashboard password or Access. */
+  /** Optional: if set, only this email can create the owner account. */
   ADMIN_EMAIL?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;

@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { api, useInboxes, useSession } from "@/lib/api";
+import { request, useInboxes, useSession } from "@/lib/api";
 import { hueOf } from "@/lib/message";
 import { useQueues } from "@/lib/queue";
 import { cn } from "@/lib/utils";
@@ -75,13 +75,14 @@ function AgentInboxes() {
 
 function AppSidebar() {
   const { data: session } = useSession();
+  const owner = !!session?.owner;
   const { data } = useInboxes();
   const qc = useQueryClient();
   const inboxes = data?.inboxes ?? [];
   const unread = inboxes.reduce((n, i) => n + i.stats.unread, 0);
   const spam = inboxes.reduce((n, i) => n + i.stats.spam, 0);
   const logout = async () => {
-    await api("/logout", { method: "POST", body: {} }).catch(() => {});
+    await request("/api/auth/logout", { method: "POST", body: {} }).catch(() => {});
     qc.clear();
     window.location.assign("/"); // full reload: guarantees no signed-in state survives
   };
@@ -96,19 +97,20 @@ function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <NavLink to="/mail">
+              <NavLink to={owner ? "/mail" : "/agents"}>
                 <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Mail className="size-4" /></div>
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold">{BRAND}</span>
-                  <span className="truncate text-xs text-muted-foreground">Forms, webhooks, agents</span>
+                  <span className="truncate text-xs text-muted-foreground">{owner ? "Forms, webhooks, agents" : "Agent inboxes"}</span>
                 </div>
               </NavLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <Button asChild className="mt-1 group-data-[collapsible=icon]:hidden"><NavLink to="/inboxes/new"><MailPlus /> New inbox</NavLink></Button>
+        {owner && <Button asChild className="mt-1 group-data-[collapsible=icon]:hidden"><NavLink to="/inboxes/new"><MailPlus /> New inbox</NavLink></Button>}
       </SidebarHeader>
       <SidebarContent>
+        {owner && <>
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -145,11 +147,12 @@ function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        </>}
         <AgentInboxes />
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              {more.map((n) => (
+              {more.filter((n) => owner || n.to === "/settings").map((n) => (
                 <SidebarMenuItem key={n.to}>
                   <NavLink to={n.to}>
                     {({ isActive }) => (
@@ -169,7 +172,7 @@ function AppSidebar() {
           <SidebarMenuItem>
             <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
               <ShieldCheck className="size-3.5" />
-              <span className="truncate">{session?.mode === "access" ? (session.email ?? "Cloudflare Access") : "Password session"}</span>
+              <span className="truncate" title={session?.email}>{session?.email ?? "Cloudflare Access"}</span>
               <span className="ml-auto">v{session?.version}</span>
             </div>
           </SidebarMenuItem>
@@ -187,6 +190,7 @@ function AppSidebar() {
 
 export function AppShell() {
   const { pathname } = useLocation();
+  const owner = !!useSession().data?.owner;
   const title = titles.find(([re]) => re.test(pathname))?.[1] ?? "";
   // The mail view fills the window like a mail client; every other page is a normal scrolling page.
   const agents = pathname.startsWith("/agents");
@@ -200,7 +204,7 @@ export function AppShell() {
           <Separator orientation="vertical" className="mr-2 h-4" />
           <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
           <div className="ml-auto flex items-center gap-1">
-            {agents
+            {agents || !owner
               ? <Button asChild size="sm"><NavLink to="/agents?new=1"><Plus /> New agent inbox</NavLink></Button>
               : <Button asChild size="sm"><NavLink to="/inboxes/new"><MailPlus /> New inbox</NavLink></Button>}
             <ThemeToggle />

@@ -1,12 +1,27 @@
-import { expect, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
+const SHOTS = process.env.SHOTS ?? "test-results/shots";
+export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled" });
+
+/** Fails the test on any script error, console error or blocked-by-CSP message. */
+export function watch(page: Page) {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") problems.push(`${m.text()} ${m.location().url}`); });
+  page.on("dialog", (d) => { problems.push(`dialog opened: ${d.message()}`); void d.dismiss(); });
+  return problems;
+}
+
+export const EMAIL = "owner@example.com";
 export const PASSWORD = "e2e local password";
+export const CLOUD_URL = "http://localhost:8797";
 
-/** Signs the context in, claiming the fresh instance first if nobody has. */
+/** Signs the context in as the owner, creating that account first if nobody has. */
 export async function signIn(request: APIRequestContext) {
-  const setup = await request.post("/api/admin/setup", { data: { password: PASSWORD } });
+  const data = { email: EMAIL, password: PASSWORD };
+  const setup = await request.post("/api/auth/setup", { data });
   if (setup.ok()) return;
-  expect((await request.post("/api/admin/login", { data: { password: PASSWORD } })).ok()).toBe(true);
+  expect((await request.post("/api/auth/login", { data })).ok()).toBe(true);
 }
 
 export interface Box { id: string; slug: string; ingest: string; agent: string }

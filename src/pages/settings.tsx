@@ -9,7 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/page-header";
-import { api, useApiMutation, useInstance } from "@/lib/api";
+import { api, useApiMutation, useInstance, useSession } from "@/lib/api";
+import { InvitesCard } from "@/components/invites-card";
 import { ChangePasswordCard } from "@/components/change-password-card";
 import { CloudflareConnect } from "@/components/cloudflare-connect";
 import { ResendConnect } from "@/components/resend-connect";
@@ -41,6 +42,20 @@ function RetentionSetting({ days }: { days: number }) {
 type Tab = "general" | "access" | "cloudflare" | "resend";
 
 export default function SettingsPage() {
+  const { data: session } = useSession();
+  // Everything but your own password belongs to the instance, and so to its owner.
+  if (!session?.owner) {
+    return (
+      <>
+        <PageHeader title="Account settings" description={`Signed in as ${session?.email ?? ""}.`} />
+        <ChangePasswordCard />
+      </>
+    );
+  }
+  return <OwnerSettings cloud={session.app_mode === "cloud"} />;
+}
+
+function OwnerSettings({ cloud }: { cloud: boolean }) {
   const { data } = useInstance();
   const [params, setParams] = useSearchParams();
   const t = params.get("tab");
@@ -76,8 +91,9 @@ export default function SettingsPage() {
           ) : (
             <>
               <Card>
-                <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge variant="secondary">Password</Badge></CardTitle><CardDescription>You sign in with a password. For single sign-on, put the dashboard behind Cloudflare Access (see “Zero Trust” in the README).</CardDescription></CardHeader>
+                <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge variant="secondary">{cloud ? "Accounts, invite only" : "One account"}</Badge></CardTitle><CardDescription>{cloud ? "You own this instance. Everyone you invite gets their own agent inboxes and can't see yours." : "You sign in with your email and password. For single sign-on, put the dashboard behind Cloudflare Access (see “Zero Trust” in the README)."}</CardDescription></CardHeader>
               </Card>
+              {cloud && <InvitesCard />}
               <ChangePasswordCard />
             </>
           )}

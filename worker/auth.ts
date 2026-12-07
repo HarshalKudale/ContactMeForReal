@@ -2,70 +2,44 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { Env } from "./env";
 import { b64url, b64urlDecode, getInstanceSecret, hmac, safeEqual } from "./crypto";
-import { getSetting, setSetting } from "./settings";
-import { verifyPassword } from "./password";
+import { OWNER_ID, ensureOwnerRow, getUser, type UserRow } from "./users";
 import type { SessionInfo } from "../shared/types";
 import { VERSION } from "./env";
 
 const COOKIE = "cmfr_session";
 const SESSION_TTL_S = 60 * 60 * 24 * 7;
-const PASSWORD_KEY = "admin_password_hash";
 
-/** access: Cloudflare Access in front. password: a password has been set. setup: nobody has claimed the dashboard yet. */
+/** access: Cloudflare Access in front. password: accounts exist. setup: nobody has created the owner account yet. */
 export type AuthMode = "access" | "password" | "setup";
 
+export const isCloud = (env: Env) => (env.APP_MODE ?? "").trim().toLowerCase() === "cloud";
+
+/** Access is one gate for one person, so it only applies to a self-hosted instance. Cloud mode has its own accounts. */
 export function accessConfig(env: Env): { team: string; aud: string } | null {
+  if (isCloud(env)) return null;
   const team = (env.ACCESS_TEAM_DOMAIN ?? "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const aud = (env.ACCESS_AUD ?? "").trim();
   if (team && aud) return { team, aud };
   return null;
 }
 
-export interface AuthState {
-  mode: AuthMode;
-  /** The stored password hash (password mode only). Sessions are bound to it, so changing the password ends them. */
-  hash: string | null;
-}
-
-export async function authState(env: Env): Promise<AuthState> {
-  if (accessConfig(env)) return { mode: "access", hash: null };
-  const hash = await getSetting(env, PASSWORD_KEY);
-  return hash ? { mode: "password", hash } : { mode: "setup", hash: null };
-}
-
-// ---- first-launch setup --------------------------------------------------------------------
-
-/**
- * Atomically stores the first password. False when someone else got there first. Whoever sets it first owns the
- * dashboard, which is safe because an unclaimed instance has no Cloudflare token and nothing to act on.
- */
-export async function claimPassword(env: Env, hash: string): Promise<boolean> {
-  const res = await env.DB.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING")
-    .bind(PASSWORD_KEY, hash, Date.now())
-    .run();
-  return res.meta?.changes === 1;
-}
-
-export async function changePassword(env: Env, hash: string): Promise<void> {
-  await setSetting(env, PASSWORD_KEY, hash);
+export async function authState(env: Env): Promise<{ mode: AuthMode }> {
+  if (accessConfig(env)) return { mode: "access" };
+  return { mode: (await getUser(env, OWNER_ID))?.password_hash ? "password" : "setup" };
 }
 
 // ---- password sessions ---------------------------------------------------------------------
 
-async function sessionKey(env: Env, hash: string): Promise<Uint8Array> {
-  // Bound to the stored password hash so changing the password invalidates every session.
+async function sign(env: Env, passwordHash: string, payload: string): Promise<string> {
+  // The key is bound to the account's password hash, so changing the password ends that account's sessions.
   const secret = await getInstanceSecret(env);
-  return new Uint8Array(await hmac(secret, "session-key:" + hash));
+  const key = new Uint8Array(await hmac(secret, "session-key:" + passwordHash));
+  return b64url(await hmac(key, payload));
 }
 
-async function sign(env: Env, hash: string, payload: string): Promise<string> {
-  return b64url(await hmac(await sessionKey(env, hash), payload));
-}
-
-export async function issueSession(c: Context<{ Bindings: Env }>, hash: string): Promise<void> {
-  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_S;
-  const payload = String(exp);
-  const sig = await sign(c.env, hash, payload);
+export async function issueSession(c: Context<{ Bindings: Env }>, user: UserRow): Promise<void> {
+  const payload = `${user.id}.${Math.floor(Date.now() / 1000) + SESSION_TTL_S}`;
+  const sig = await sign(c.env, user.password_hash!, payload);
   setCookie(c, COOKIE, `${payload}.${sig}`, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -79,18 +53,13 @@ export function clearSession(c: Context<{ Bindings: Env }>): void {
   deleteCookie(c, COOKIE, { path: "/" });
 }
 
-async function hasValidSession(c: Context<{ Bindings: Env }>, hash: string): Promise<boolean> {
-  const raw = getCookie(c, COOKIE);
-  if (!raw) return false;
-  const [payload, sig] = raw.split(".");
-  if (!payload || !sig) return false;
-  const exp = Number(payload);
-  if (!Number.isFinite(exp) || exp < Date.now() / 1000) return false;
-  return safeEqual(sig, await sign(c.env, hash, payload));
-}
-
-export async function checkPassword(state: AuthState, attempt: string): Promise<boolean> {
-  return state.hash ? verifyPassword(attempt, state.hash) : false;
+async function sessionUser(c: Context<{ Bindings: Env }>): Promise<UserRow | null> {
+  const [id, exp, sig] = (getCookie(c, COOKIE) ?? "").split(".");
+  if (!id || !exp || !sig) return null;
+  if (!Number.isFinite(Number(exp)) || Number(exp) < Date.now() / 1000) return null;
+  const user = await getUser(c.env, id);
+  if (!user?.password_hash) return null;
+  return (await safeEqual(sig, await sign(c.env, user.password_hash, `${id}.${exp}`))) ? user : null;
 }
 
 // ---- Cloudflare Access JWT -----------------------------------------------------------------
@@ -153,15 +122,39 @@ export async function verifyAccessJwt(env: Env, token: string): Promise<{ email?
 
 // ---- unified entry points ------------------------------------------------------------------
 
-export async function currentSession(c: Context<{ Bindings: Env }>): Promise<SessionInfo> {
-  const state = await authState(c.env);
-  if (state.mode === "setup") return { mode: "setup", authenticated: false, version: VERSION };
-  if (state.mode === "access") {
+export interface SignedIn {
+  id: string;
+  email?: string;
+  owner: boolean;
+}
+
+declare module "hono" {
+  interface ContextVariableMap {
+    /** Set by `requireUser` and `requireOwner`. */
+    user: SignedIn;
+  }
+}
+
+async function identify(c: Context<{ Bindings: Env }>): Promise<{ mode: AuthMode; user: SignedIn | null }> {
+  const { mode } = await authState(c.env);
+  if (mode === "setup") return { mode, user: null };
+  if (mode === "access") {
     const token = c.req.header("Cf-Access-Jwt-Assertion") ?? getCookie(c, "CF_Authorization") ?? "";
     const id = token ? await verifyAccessJwt(c.env, token) : null;
-    return { mode: "access", authenticated: !!id, email: id?.email, version: VERSION };
+    return { mode, user: id ? { id: await ensureOwnerRow(c.env), email: id.email, owner: true } : null };
   }
-  return { mode: "password", authenticated: await hasValidSession(c, state.hash!), version: VERSION };
+  const row = await sessionUser(c);
+  return { mode, user: row ? { id: row.id, email: row.email, owner: row.id === OWNER_ID } : null };
+}
+
+export const currentUser = async (c: Context<{ Bindings: Env }>) => (await identify(c)).user;
+
+export async function currentSession(c: Context<{ Bindings: Env }>): Promise<SessionInfo> {
+  const { mode, user } = await identify(c);
+  return {
+    mode, app_mode: isCloud(c.env) ? "cloud" : "selfhosted", authenticated: !!user,
+    ...(user ? { email: user.email, owner: user.owner } : {}), version: VERSION,
+  };
 }
 
 /** CSRF defence in depth on top of SameSite=Strict: state-changing requests made with a session must be same-origin. */
@@ -171,12 +164,17 @@ export function isCrossOriginWrite(c: Context<{ Bindings: Env }>): boolean {
   return !!origin && origin !== new URL(c.req.url).origin;
 }
 
-/** Guards every /api/admin/* route except session, setup, login and logout. */
-export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
-  const session = await currentSession(c);
-  if (!session.authenticated) {
-    return c.json({ ok: false, error: { code: session.mode === "setup" ? "setup_required" : "unauthenticated", message: "Authentication required" } }, 401);
-  }
-  if (isCrossOriginWrite(c)) return c.json({ ok: false, error: { code: "bad_origin", message: "Cross-origin request blocked" } }, 403);
+const guard = (ownerOnly: boolean): MiddlewareHandler<{ Bindings: Env }> => async (c, next) => {
+  const { mode, user } = await identify(c);
+  const fail = (status: 401 | 403, code: string, message: string) => c.json({ ok: false, error: { code, message } }, status);
+  if (!user) return fail(401, mode === "setup" ? "setup_required" : "unauthenticated", "Authentication required");
+  if (isCrossOriginWrite(c)) return fail(403, "bad_origin", "Cross-origin request blocked");
+  if (ownerOnly && !user.owner) return fail(403, "owner_only", "Only the owner of this instance can do that.");
+  c.set("user", user);
   await next();
 };
+
+/** Any signed-in account. */
+export const requireUser = guard(false);
+/** Only the owner: everything about the instance itself, and the form and webhook inboxes. */
+export const requireOwner = guard(true);
