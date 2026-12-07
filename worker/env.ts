@@ -14,7 +14,6 @@ export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   EMAIL: SendEmailBinding;
-  INGEST_LIMITER?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
 
   // Secrets
   CF_API_TOKEN?: string;
@@ -33,7 +32,7 @@ export interface Env {
   CF_API_BASE?: string;
   /** Only for local development and tests: point the Resend client at a fake. Leave unset in production. */
   RESEND_API_BASE?: string;
-  /** Only for local development and tests: send chat / push notifications and agent-inbox webhooks to a fake. Leave unset in production. */
+  /** Only for local development and tests: send chat / push notifications and inbox webhooks to a fake. Leave unset in production. */
   NOTIFY_API_BASE?: string;
   DEFAULT_RETENTION_DAYS?: string;
 }

@@ -1,10 +1,11 @@
 import type { Env } from "./env";
-import { dispatch } from "./agent-forward";
+import { dispatch } from "./webhook";
+import { alert } from "./alerts";
 import { MAX_BODY_BYTES, cleanLine } from "./payload";
 import { hit } from "./ratelimit";
 
 /**
- * What the agent inbox does, independent of how it was asked: the REST routes and the MCP tools both call these, so
+ * What an inbox does, independent of how it was asked: the REST routes and the MCP tools both call these, so
  * validation, state changes and outbound webhooks can't differ between them.
  */
 
@@ -42,6 +43,20 @@ export interface InboxRow {
   forward_last_at: number | null;
   default_lease_seconds: number;
   created_at: number;
+  allowed_origins: string;
+  honeypot_field: string;
+  turnstile_secret: string | null;
+  filters: string;
+  daily_limit: number;
+  retention_days: number | null;
+  email_enabled: number;
+  email_provider: string;
+  email_to: string;
+  email_from: string;
+  email_rules: string;
+  email_last_status: string | null;
+  email_last_error: string | null;
+  email_last_at: number | null;
 }
 
 export interface MessageRow {
@@ -72,7 +87,7 @@ export interface ReplyRow {
 /** A refusal the caller should be told about. `status` is the HTTP status the REST routes answer with. */
 export class QueueError extends Error {
   constructor(
-    public status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429 | 501,
+    public status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 501 | 502,
     public code: string,
     message: string,
     public field?: string,
@@ -83,7 +98,7 @@ export class QueueError extends Error {
 
 const invalid = (field: string, message: string) => new QueueError(400, "validation", message, field);
 
-export const newId = (prefix: "inb" | "msg" | "rep") => `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
+export const newId = (prefix: "inb" | "msg" | "rep" | "dst") => `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
 
 export function optionalText(value: unknown, field: string, max: number): string | undefined {
   if (value === undefined || value === null) return undefined;
@@ -144,12 +159,12 @@ function deriveTitle(type: ContentType, payload: string): string {
   return cleanLine(found) || "New message";
 }
 
-/** `payload` is stored exactly as given. For `json` and `form` it must already be JSON text. */
+/** `payload` is stored exactly as given. For `json` and `form` it must already be JSON text. `appUrl` is for alert links. */
 export async function createMessage(
   env: Env,
   defer: Defer,
   inbox: InboxRow,
-  input: { contentType: ContentType; payload: string; title?: string | null; source?: string | null },
+  input: { contentType: ContentType; payload: string; title?: string | null; source?: string | null; appUrl: string },
 ): Promise<MessageRow> {
   const { contentType, payload } = input;
   if (new TextEncoder().encode(payload).length > MAX_BODY_BYTES) throw new QueueError(413, "payload_too_large", `Payload exceeds ${MAX_BODY_BYTES} bytes`);
@@ -171,6 +186,7 @@ export async function createMessage(
     .bind(message.id, message.inbox_id, message.source, message.title, message.content_type, message.payload, now, now)
     .run();
   dispatch(env, defer, inbox, "message.created", { message });
+  alert(env, defer, inbox, message, input.appUrl);
   return message;
 }
 

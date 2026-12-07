@@ -4,7 +4,7 @@ import { seal, unseal } from "./secret-box";
 import type { Defer, InboxRow, MessageRow, ReplyRow } from "./queue";
 
 /**
- * Outbound webhooks for the agent inbox.
+ * Each inbox's outbound webhook.
  *
  * `POST forward_url` with `{ event, inbox_id, message, reply? }`. When the inbox has a signing secret the request carries
  *   X-Inbox-Timestamp: <unix seconds>

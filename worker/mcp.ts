@@ -8,7 +8,7 @@ import {
 } from "./queue";
 
 /**
- * The agent inbox as an MCP server (Streamable HTTP, tools only, no sessions, plain JSON responses).
+ * The inboxes as an MCP server (Streamable HTTP, tools only, no sessions, plain JSON responses).
  *
  * It speaks both eras of the protocol, chosen by how the client opens: 2026-07-28 requests carry their version in
  * `params._meta` (and discover us with `server/discover`); older clients start with `initialize`.
@@ -21,7 +21,7 @@ const MODERN_VERSION = "2026-07-28";
 const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
-const SERVER_INFO = { name: "mailless-agent-inbox", version: VERSION };
+const SERVER_INFO = { name: "mailless", version: VERSION };
 const MAX_REQUEST_BYTES = 256 * 1024;
 const SENDS_PER_MINUTE = 60;
 const PREVIEW = 300;
@@ -105,7 +105,7 @@ async function messageById(env: Env, scope: Scope, id: unknown): Promise<{ messa
   return { message, inbox };
 }
 
-async function runTool(env: Env, defer: Defer, scope: Scope, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function runTool(env: Env, defer: Defer, appUrl: string, scope: Scope, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   switch (name) {
     case "list_inboxes": {
       const rows = await env.DB.prepare(
@@ -153,6 +153,7 @@ async function runTool(env: Env, defer: Defer, scope: Scope, name: string, args:
         payload: typeof payload === "string" ? payload : JSON.stringify(payload),
         title: typeof args.title === "string" ? args.title : null,
         source: typeof args.source === "string" ? args.source : null,
+        appUrl,
       });
       return { id: message.id, title: message.title };
     }
@@ -231,7 +232,7 @@ export async function handleMcp(c: Context<{ Bindings: Env }>): Promise<Response
     if (typeof name !== "string" || !TOOLS.some((t) => t.name === name)) return rpcError(200, id, -32602, `Unknown tool: ${String(name)}`);
     const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
     try {
-      const data = await runTool(c.env, (work) => c.executionCtx.waitUntil(work), scope, name, args);
+      const data = await runTool(c.env, (work) => c.executionCtx.waitUntil(work), new URL(c.req.url).origin, scope, name, args);
       return result({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false });
     } catch (e) {
       // A refusal is something the model can read and correct; anything else is our fault.

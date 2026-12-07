@@ -1,33 +1,13 @@
 import type { Env } from "./env";
-import { splitStatements } from "./sql";
-import init from "../migrations/0001_init.sql";
 
 /**
- * The Worker creates/updates its own tables on first use, so the deploy needs no separate
- * `d1 migrations apply` step (the Deploy to Cloudflare flow provisions the database during
- * `wrangler deploy`, i.e. after any pre-deploy command would have run).
+ * The Worker creates its own tables on first use, so a deploy needs no separate migration step (the Deploy to Cloudflare
+ * flow provisions the database during `wrangler deploy`, i.e. after any pre-deploy command would have run).
  *
- * Version 1 is `migrations/0001_init.sql` (every statement idempotent, because `wrangler d1 migrations apply` may
- * have run it already). Later versions are code, not .sql files, because they have to look at the current shape of a
- * table first: an `ALTER TABLE ADD COLUMN` can't be written as `IF NOT EXISTS`, and the same step must be safe to
- * run again if a deploy is interrupted or a database was touched by hand.
- *
- * Naming note: an "inbox" is stored in the table that was created as `mappings` and is still called that in SQL
- * (`messages.mapping_id`, `api_keys.mapping_id`). Renaming it would mean dropping a table that other tables cascade
- * from, which is not worth the risk for a cosmetic change.
+ * Add a change as a new entry in `MIGRATIONS`. Each step must be safe to run again if a deploy is interrupted.
+ * Version 11 is the first released shape; it also tidies up databases made while the app was still in development.
  */
-export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<void> }[] = [
-  { version: 1, run: (db) => runStatements(db, splitStatements(init)) },
-  { version: 2, run: migrateToInboxes },
-  { version: 3, run: addForwardProvider },
-  { version: 4, run: addKindAndKeyScope },
-  { version: 5, run: addSigning },
-  { version: 6, run: addDestinations },
-  { version: 7, run: addAgentInbox },
-  { version: 8, run: addForwardStatus },
-  { version: 9, run: addMasterKey },
-  { version: 10, run: addInvites },
-];
+export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<void> }[] = [{ version: 11, run: createSchema }];
 
 const VERSION_KEY = "schema_version";
 const pending = new WeakMap<object, Promise<void>>();
@@ -41,147 +21,56 @@ async function columnsOf(db: D1Database, table: string): Promise<Set<string>> {
   return new Set(r.results.map((c) => c.name));
 }
 
-/**
- * Version 2: from "forms that email a verified address" to "inboxes that optionally forward".
- *
- * - `mappings` gains `forward_enabled` / `forward_to`. Every existing form keeps emailing its old receiver, so
- *   running `npm run update` never silently stops anyone's mail. `receiver_email` stays (NOT NULL) and is `''`
- *   for inboxes made afterwards; `sender_email` is `''` for an inbox that has never forwarded.
- * - `messages` is rebuilt, because a CHECK constraint can't be widened in place: `status` is now
- *   received/filtered/honeypot, and delivery moves to its own `forward_*` columns. Old "sent" rows become
- *   received + forwarded, old "failed" rows become received + forward failed, and all of them count as already read.
- *   Nothing references `messages`, so the rebuild can't cascade into other tables; `mappings` is never dropped.
- *
- * Each step checks the table first and each runs as one atomic batch.
- */
-export async function migrateToInboxes(db: D1Database): Promise<void> {
-  if (!(await columnsOf(db, "mappings")).has("forward_to")) {
-    await db.batch([
-      db.prepare("ALTER TABLE mappings ADD COLUMN forward_enabled INTEGER NOT NULL DEFAULT 0"),
-      db.prepare("ALTER TABLE mappings ADD COLUMN forward_to TEXT NOT NULL DEFAULT '[]'"),
-      db.prepare("UPDATE mappings SET forward_to = json_array(receiver_email), forward_enabled = 1 WHERE receiver_email <> ''"),
-    ]);
-  }
+/** What an inbox gained after the development databases were first made. New databases get these from `CREATE TABLE`. */
+const INBOX_SETTINGS: [string, string][] = [
+  ["allowed_origins", "TEXT NOT NULL DEFAULT '[]'"],
+  ["honeypot_field", "TEXT NOT NULL DEFAULT '_gotcha'"],
+  ["turnstile_secret", "TEXT"],
+  ["filters", "TEXT NOT NULL DEFAULT '{}'"],
+  ["daily_limit", "INTEGER NOT NULL DEFAULT 0"],
+  ["retention_days", "INTEGER"],
+  ["email_enabled", "INTEGER NOT NULL DEFAULT 0"],
+  ["email_provider", "TEXT NOT NULL DEFAULT 'cloudflare'"],
+  ["email_to", "TEXT NOT NULL DEFAULT '[]'"],
+  ["email_from", "TEXT NOT NULL DEFAULT ''"],
+  ["email_rules", "TEXT NOT NULL DEFAULT '[]'"],
+  ["email_last_status", "TEXT"],
+  ["email_last_error", "TEXT"],
+  ["email_last_at", "INTEGER"],
+];
 
-  if (!(await columnsOf(db, "messages")).has("read_at")) {
-    await runStatements(db, [
-      "DROP TABLE IF EXISTS messages_v2",
-      `CREATE TABLE messages_v2 (
-        id                    TEXT PRIMARY KEY,
-        mapping_id            TEXT NOT NULL REFERENCES mappings(id) ON DELETE CASCADE,
-        status                TEXT NOT NULL CHECK (status IN ('received','filtered','honeypot')),
-        is_test               INTEGER NOT NULL DEFAULT 0,
-        read_at               INTEGER,
-        starred               INTEGER NOT NULL DEFAULT 0,
-        error_code            TEXT,
-        error_message         TEXT,
-        subject               TEXT NOT NULL DEFAULT '',
-        reply_to              TEXT,
-        payload               TEXT NOT NULL DEFAULT '[]',
-        forward_status        TEXT CHECK (forward_status IN ('sent','failed')),
-        forward_from          TEXT NOT NULL DEFAULT '',
-        forward_to            TEXT NOT NULL DEFAULT '[]',
-        forward_error_code    TEXT,
-        forward_error_message TEXT,
-        email_id              TEXT,
-        visitor_hash          TEXT,
-        country               TEXT,
-        origin                TEXT,
-        user_agent            TEXT,
-        auth_via              TEXT,
-        duration_ms           INTEGER,
-        created_at            INTEGER NOT NULL
-      )`,
-      `INSERT INTO messages_v2 (id, mapping_id, status, is_test, read_at, starred, error_code, error_message, subject, reply_to, payload,
-         forward_status, forward_from, forward_to, forward_error_code, forward_error_message, email_id, visitor_hash, country, origin,
-         user_agent, auth_via, duration_ms, created_at)
-       SELECT id, mapping_id,
-         CASE WHEN status IN ('sent','failed') THEN 'received' ELSE status END,
-         is_test, created_at, 0,
-         CASE WHEN status IN ('filtered','honeypot') THEN error_code END,
-         CASE WHEN status IN ('filtered','honeypot') THEN error_message END,
-         subject, reply_to, payload,
-         CASE WHEN status IN ('sent','failed') THEN status END,
-         sender_email,
-         CASE WHEN receiver_email <> '' THEN json_array(receiver_email) ELSE '[]' END,
-         CASE WHEN status = 'failed' THEN error_code END,
-         CASE WHEN status = 'failed' THEN error_message END,
-         email_id, visitor_hash, country, origin, user_agent, auth_via, duration_ms, created_at
-       FROM messages`,
-      "DROP TABLE messages",
-      "ALTER TABLE messages_v2 RENAME TO messages",
-      "CREATE INDEX IF NOT EXISTS idx_messages_mapping_created ON messages(mapping_id, created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_messages_status ON messages(status, created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(mapping_id, read_at, created_at DESC)",
-    ]);
-  }
-}
+export async function createSchema(db: D1Database): Promise<void> {
+  // The old form and webhook side, from development databases. Children first: they reference `mappings`.
+  if ((await columnsOf(db, "destinations")).has("mapping_id")) await db.prepare("DROP TABLE destinations").run();
+  await runStatements(db, ["DROP TABLE IF EXISTS messages", "DROP TABLE IF EXISTS api_keys", "DROP TABLE IF EXISTS mappings", "DROP TABLE IF EXISTS email_tests"]);
 
-/** Version 3: which service sends an inbox's email copies. Every existing inbox keeps using Cloudflare. */
-export async function addForwardProvider(db: D1Database): Promise<void> {
-  if ((await columnsOf(db, "mappings")).has("forward_provider")) return;
-  await db.prepare("ALTER TABLE mappings ADD COLUMN forward_provider TEXT NOT NULL DEFAULT 'cloudflare'").run();
-}
-
-/**
- * Version 4: what an inbox is for (`kind`), and what an API key may do (`scope`).
- * Existing website forms become `form`; everything else (backends, scripts) becomes `generic`, because before this an
- * inbox in server mode was mostly a backend posting contact forms. No filter or setting is touched: kind is only a label
- * for how the dashboard shows the inbox. Every existing key keeps working as a `send` key.
- */
-export async function addDestinations(db: D1Database): Promise<void> {
-  await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS destinations (
-      id          TEXT PRIMARY KEY,
-      mapping_id  TEXT NOT NULL,
-      type        TEXT NOT NULL,
-      name        TEXT NOT NULL,
-      summary     TEXT NOT NULL,
-      config      TEXT NOT NULL,
-      enabled     INTEGER NOT NULL DEFAULT 1,
-      rules       TEXT NOT NULL DEFAULT '[]',
-      last_status TEXT,
-      last_error  TEXT,
-      last_at     INTEGER,
-      created_at  INTEGER NOT NULL
-    )`),
-    db.prepare("CREATE INDEX IF NOT EXISTS idx_destinations_mapping ON destinations(mapping_id)"),
-  ]);
-  if (!(await columnsOf(db, "mappings")).has("forward_rules")) await db.prepare("ALTER TABLE mappings ADD COLUMN forward_rules TEXT NOT NULL DEFAULT '[]'").run();
-}
-
-export async function addSigning(db: D1Database): Promise<void> {
-  const cols = await columnsOf(db, "mappings");
-  if (!cols.has("signing_scheme")) await db.prepare("ALTER TABLE mappings ADD COLUMN signing_scheme TEXT NOT NULL DEFAULT ''").run();
-  if (!cols.has("signing_secret")) await db.prepare("ALTER TABLE mappings ADD COLUMN signing_secret TEXT NOT NULL DEFAULT ''").run();
-}
-
-export async function addKindAndKeyScope(db: D1Database): Promise<void> {
-  if (!(await columnsOf(db, "mappings")).has("kind")) {
-    await db.batch([
-      db.prepare("ALTER TABLE mappings ADD COLUMN kind TEXT NOT NULL DEFAULT 'generic'"),
-      db.prepare("UPDATE mappings SET kind = 'form' WHERE mode = 'browser'"),
-    ]);
-  }
-  if (!(await columnsOf(db, "api_keys")).has("scope")) {
-    await db.prepare("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'send'").run();
-  }
-}
-
-/**
- * Version 7: the agent inbox (user -> inbox -> message -> replies), a queue that agents claim from.
- *
- * It sits next to the form / webhook tables and shares nothing with them. Its message table is `inbox_messages` because
- * `messages` is already taken. Only additive, and every statement is idempotent.
- */
-export async function addAgentInbox(db: D1Database): Promise<void> {
   await runStatements(db, [
+    `CREATE TABLE IF NOT EXISTS settings (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+    // Fixed-window counters for rate limiting.
+    `CREATE TABLE IF NOT EXISTS rate_counters (
+      key        TEXT PRIMARY KEY,
+      count      INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_rate_counters_expires ON rate_counters(expires_at)",
     `CREATE TABLE IF NOT EXISTS users (
-      id            TEXT PRIMARY KEY,
-      email         TEXT UNIQUE NOT NULL,
-      password_hash TEXT,
-      created_at    INTEGER NOT NULL
+      id              TEXT PRIMARY KEY,
+      email           TEXT UNIQUE NOT NULL,
+      password_hash   TEXT,
+      created_at      INTEGER NOT NULL,
+      master_key_hash TEXT
+    )`,
+    // Only pending invites are kept; accepting one deletes it.
+    `CREATE TABLE IF NOT EXISTS invites (
+      id         TEXT PRIMARY KEY,
+      email      TEXT NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
     )`,
     `CREATE TABLE IF NOT EXISTS inboxes (
       id                    TEXT PRIMARY KEY,
@@ -191,11 +80,15 @@ export async function addAgentInbox(db: D1Database): Promise<void> {
       description           TEXT,
       ingest_key_hash       TEXT UNIQUE NOT NULL,
       agent_key_hash        TEXT UNIQUE NOT NULL,
+      default_lease_seconds INTEGER NOT NULL DEFAULT 300,
+      created_at            INTEGER NOT NULL,
       forward_url           TEXT,
       forward_secret        TEXT,
       forward_events        TEXT DEFAULT 'message.created',
-      default_lease_seconds INTEGER NOT NULL DEFAULT 300,
-      created_at            INTEGER NOT NULL,
+      forward_last_status   TEXT,
+      forward_last_error    TEXT,
+      forward_last_at       INTEGER,
+      ${INBOX_SETTINGS.map(([name, type]) => `${name} ${type}`).join(",\n      ")},
       UNIQUE(user_id, slug)
     )`,
     `CREATE TABLE IF NOT EXISTS inbox_messages (
@@ -221,38 +114,35 @@ export async function addAgentInbox(db: D1Database): Promise<void> {
       body        TEXT NOT NULL,
       created_at  INTEGER NOT NULL
     )`,
+    // Chat and push alerts. The whole config is a credential, so it is stored sealed.
+    `CREATE TABLE IF NOT EXISTS destinations (
+      id          TEXT PRIMARY KEY,
+      inbox_id    TEXT NOT NULL REFERENCES inboxes(id) ON DELETE CASCADE,
+      type        TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      summary     TEXT NOT NULL,
+      config      TEXT NOT NULL,
+      enabled     INTEGER NOT NULL DEFAULT 1,
+      rules       TEXT NOT NULL DEFAULT '[]',
+      last_status TEXT,
+      last_error  TEXT,
+      last_at     INTEGER,
+      created_at  INTEGER NOT NULL
+    )`,
     "CREATE INDEX IF NOT EXISTS idx_inboxes_user ON inboxes(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_inbox_messages_status_created ON inbox_messages(inbox_id, status, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_inbox_messages_claim_expiry ON inbox_messages(inbox_id, status, claim_expires_at)",
+    "CREATE INDEX IF NOT EXISTS idx_inbox_messages_created ON inbox_messages(inbox_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_replies_message_created ON message_replies(message_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_destinations_inbox ON destinations(inbox_id)",
   ]);
-}
 
-/** Version 8: how the last webhook delivery of an agent inbox went, so a failing address is visible. */
-export async function addForwardStatus(db: D1Database): Promise<void> {
-  const cols = await columnsOf(db, "inboxes");
-  if (!cols.has("forward_last_status")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_status TEXT").run();
-  if (!cols.has("forward_last_error")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_error TEXT").run();
-  if (!cols.has("forward_last_at")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_at INTEGER").run();
-}
-
-/** Version 9: a user's master key (hashed), which opens all of their agent inboxes over MCP. */
-export async function addMasterKey(db: D1Database): Promise<void> {
+  const inbox = await columnsOf(db, "inboxes");
+  for (const [name, type] of [["forward_last_status", "TEXT"], ["forward_last_error", "TEXT"], ["forward_last_at", "INTEGER"], ...INBOX_SETTINGS]) {
+    if (!inbox.has(name)) await db.prepare(`ALTER TABLE inboxes ADD COLUMN ${name} ${type}`).run();
+  }
   if (!(await columnsOf(db, "users")).has("master_key_hash")) await db.prepare("ALTER TABLE users ADD COLUMN master_key_hash TEXT").run();
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_master_key ON users(master_key_hash)").run();
-}
-
-/** Version 10: cloud mode is invite-only. Only pending invites are kept; accepting one deletes it. */
-export async function addInvites(db: D1Database): Promise<void> {
-  await runStatements(db, [
-    `CREATE TABLE IF NOT EXISTS invites (
-      id         TEXT PRIMARY KEY,
-      email      TEXT NOT NULL,
-      token_hash TEXT UNIQUE NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL
-    )`,
-  ]);
 }
 
 async function currentVersion(db: D1Database): Promise<number> {

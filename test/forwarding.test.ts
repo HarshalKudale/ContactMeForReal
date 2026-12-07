@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardingProblem } from "../worker/forwarding";
 import { bustCaches } from "../worker/cf-api";
 import { setWorkersPlanSetting } from "../worker/settings";
-import { parseInboxInput, type InternalInbox } from "../worker/inboxes";
 import { migrate } from "../worker/schema";
 import type { Env } from "../worker/env";
 import { sqliteD1 } from "./helpers/d1";
@@ -34,16 +33,15 @@ async function env(withToken: boolean): Promise<Env> {
   return { DB: d1, ...(withToken ? { CF_API_TOKEN: "test-token-123456" } : {}) } as unknown as Env;
 }
 
-const on = { name: "Portfolio", mode: "server", forward_enabled: true, sender_email: "contact@example.com" };
-const input = (to: string[]) => parseInboxInput({ ...on, forward_to: to });
-const existing = (to: string[]) => ({ ...input(to), id: "i1" }) as unknown as InternalInbox;
+const input = (to: string[]) => ({ enabled: true, provider: "cloudflare" as const, to, from: "contact@example.com" });
+const existing = input;
 
 beforeEach(() => bustCaches());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("who forwarding can send to", () => {
   it("has nothing to check when email copies are off", async () => {
-    expect(await forwardingProblem(await env(false), parseInboxInput({ name: "P", mode: "server" }))).toBeNull();
+    expect(await forwardingProblem(await env(false), { ...input([]), enabled: false })).toBeNull();
   });
 
   it("needs Cloudflare connected on any plan: the sender domain comes from the account", async () => {
@@ -98,8 +96,8 @@ describe("who forwarding can send to", () => {
     expect((await forwardingProblem(e, input(["old@example.com", "new@example.com"]), before))?.missing).toEqual(["new@example.com"]);
   });
 
-  it("never blocks an inbox that already forwards when nothing about forwarding changed, even with no Cloudflare token", async () => {
-    // An install upgraded from before inboxes: copies are on, and no token was ever connected. A filter edit must still save.
+  it("never blocks an inbox that already sends copies when nothing about them changed, even with no Cloudflare token", async () => {
+    // The token was disconnected after copies were set up. Saving the same settings must still work.
     fakeCloudflare([]);
     const e = await env(false);
     expect(await forwardingProblem(e, input(["old@example.com"]), existing(["old@example.com"]))).toBeNull();

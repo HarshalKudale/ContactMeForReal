@@ -1,24 +1,12 @@
 import type { Env } from "./env";
-import type { ForwardProvider, Inbox } from "../shared/types";
+import type { ForwardProvider } from "../shared/types";
 import type { Fields } from "./payload";
 import { cleanLine } from "./payload";
 import { isEmail } from "./filters";
 import { sendViaResend } from "./resend-api";
-import { DEFAULT_SUBJECT } from "./inboxes";
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-
-export function renderSubject(template: string, inboxName: string, fields: Fields): string {
-  const lookup = (key: string): string => {
-    // `{{mapping}}` is what inboxes were called before they were inboxes; saved templates still use it.
-    if (key === "inbox" || key === "mapping") return inboxName;
-    return fields.find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1] ?? "";
-  };
-  const raw = template.replace(/\{\{\s*([\w.\- ]{1,64}?)\s*\}\}/g, (_, k: string) => cleanLine(lookup(k), 120));
-  const line = cleanLine(raw, 200).replace(/\s+from\s*$/i, "");
-  return line || `New submission: ${cleanLine(inboxName, 120)}`;
 }
 
 export interface Composed {
@@ -28,31 +16,22 @@ export interface Composed {
   replyTo: string | null;
 }
 
-export interface MailMeta {
+export function composeSubmission(input: {
+  inbox: string;
+  subject: string;
+  fields: Fields;
+  /** Opens the message in the dashboard. */
+  url: string;
   recordId: string;
-  origin: string | null;
-  country: string | null;
   at: number;
   isTest?: boolean;
-}
-
-/** Webhooks and agents usually send their own headline. With the default subject, use it instead of "New message from". */
-export function subjectFor(inbox: Pick<Inbox, "subject_template" | "name">, fields: Fields): string {
-  if (inbox.subject_template === DEFAULT_SUBJECT) {
-    const own = fields.find(([k, v]) => /^(subject|title)$/i.test(k) && v.trim())?.[1];
-    if (own) return `[${cleanLine(inbox.name, 120)}] ${cleanLine(own, 160)}`;
-  }
-  return renderSubject(inbox.subject_template, inbox.name, fields);
-}
-
-export function composeSubmission(inbox: Inbox, fields: Fields, meta: MailMeta): Composed {
-  let subject = subjectFor(inbox, fields);
-  if (meta.isTest) subject = `[Test] ${subject}`;
-  const rt = inbox.reply_to_field
-    ? fields.find(([k]) => k.toLowerCase() === inbox.reply_to_field.toLowerCase())?.[1] ?? ""
-    : "";
-  const replyTo = rt && isEmail(rt) ? rt : null;
-  const when = new Date(meta.at).toUTCString();
+}): Composed {
+  const { fields } = input;
+  const subject = input.isTest ? `[Test] ${input.subject}` : input.subject;
+  // Hitting reply answers whoever filled in the form.
+  const email = fields.find(([k]) => k.toLowerCase() === "email")?.[1] ?? "";
+  const replyTo = isEmail(email) ? email : null;
+  const when = new Date(input.at).toUTCString();
 
   const rows = fields
     .map(
@@ -61,18 +40,12 @@ export function composeSubmission(inbox: Inbox, fields: Fields, meta: MailMeta):
         `<td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:14px;color:#111827;white-space:pre-wrap;word-break:break-word">${escapeHtml(v)}</td></tr>`,
     )
     .join("");
-  const footerBits = [
-    `Inbox: ${escapeHtml(inbox.name)}`,
-    meta.origin ? `From: ${escapeHtml(meta.origin)}` : null,
-    meta.country ? `Country: ${escapeHtml(meta.country)}` : null,
-    `Received: ${escapeHtml(when)}`,
-    `Record: ${escapeHtml(meta.recordId)}`,
-  ].filter(Boolean);
+  const footerBits = [`Inbox: ${escapeHtml(input.inbox)}`, `Received: ${escapeHtml(when)}`, `<a href="${escapeHtml(input.url)}" style="color:#9ca3af">Open in MailLess</a>`];
 
   const html =
     `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">` +
     `<div style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden">` +
-    `<div style="padding:18px 20px;border-bottom:1px solid #e5e7eb"><div style="font-size:12px;color:#6b7280;text-transform:none">${meta.isTest ? "Test submission · " : ""}${escapeHtml(inbox.name)}</div>` +
+    `<div style="padding:18px 20px;border-bottom:1px solid #e5e7eb"><div style="font-size:12px;color:#6b7280;text-transform:none">${input.isTest ? "Test submission · " : ""}${escapeHtml(input.inbox)}</div>` +
     `<div style="font-size:17px;font-weight:700;color:#111827;margin-top:2px">${escapeHtml(subject)}</div></div>` +
     `<table style="width:100%;border-collapse:collapse" cellpadding="0" cellspacing="0">${rows}</table>` +
     (replyTo
@@ -83,7 +56,7 @@ export function composeSubmission(inbox: Inbox, fields: Fields, meta: MailMeta):
   const text =
     fields.map(([k, v]) => `${k}:\n${v}`).join("\n\n") +
     (replyTo ? `\n\n— Reply to this email to respond to ${replyTo}.` : "") +
-    `\n\n--\n${footerBits.map((b) => (b ?? "").replace(/&amp;/g, "&")).join(" | ")}`;
+    `\n\n--\nInbox: ${input.inbox} | Received: ${when}\n${input.url}`;
 
   return { subject, html, text, replyTo };
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { previewOf, reconcile } from "../src/lib/message-queue";
-import type { AgentMessage } from "../shared/types";
+import type { Message } from "../shared/types";
 
-const msg = (id: string, status: AgentMessage["status"], updated_at: number) => ({ id, status, updated_at }) as AgentMessage;
+const msg = (id: string, status: Message["status"], updated_at: number) => ({ id, status, updated_at }) as Message;
 const counts = { unread: 9, claimed: 0, failed: 0, done: 500 };
 
 describe("board columns", () => {

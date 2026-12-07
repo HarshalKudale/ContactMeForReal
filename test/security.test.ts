@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyFilters, isEmail, normalizeFilters } from "../worker/filters";
 import { normalizeOrigin, originAllowed } from "../worker/origins";
 import { cleanLine, cleanText, parsePayload, PayloadError, stripTags } from "../worker/payload";
-import { composeSubmission, escapeHtml, renderSubject } from "../worker/mail";
-import type { Inbox } from "../shared/types";
+import { composeSubmission, escapeHtml } from "../worker/mail";
 import { DEFAULT_FILTERS } from "../shared/types";
 
 const f = (over: object = {}) => normalizeFilters({ ...DEFAULT_FILTERS, ...over });
@@ -94,29 +93,17 @@ describe("filters", () => {
     expect(applyFilters([["email", "nope"], ["message", "m"]], f({ requireValidReplyTo: true }), ctx)).toMatchObject({ code: "invalid_email" });
   });
   it("strips html and drops empty values", () => {
-    const r = applyFilters([["message", "<b>hi</b>"], ["empty", ""]], f(), ctx);
+    const r = applyFilters([["message", "<b>hi</b>"], ["empty", ""]], f({ stripHtml: true }), ctx);
     expect(r.ok && r.fields).toEqual([["message", "hi"]]);
   });
 });
 
 describe("mail composition", () => {
-  const inbox = { name: "Contact", subject_template: "[{{mapping}}] From {{name}}", reply_to_field: "email" } as Inbox;
-  it("keeps the subject on one line", () => {
-    expect(renderSubject("Hi {{name}}", "M", [["name", "Eve\r\nBcc: x@y.z"]])).not.toMatch(/[\r\n]/);
-  });
-  it("falls back when template placeholders are empty", () => {
-    expect(renderSubject("[{{mapping}}] New message from {{name}}", "Site", [])).toBe("[Site] New message from".replace(/\s+from$/, ""));
-  });
-  it("fills {{inbox}}, and still {{mapping}} in templates saved before the rename", () => {
-    expect(renderSubject("[{{inbox}}] {{name}}", "Site", [["name", "Ada"]])).toBe("[Site] Ada");
-    expect(renderSubject("[{{mapping}}] {{name}}", "Site", [["name", "Ada"]])).toBe("[Site] Ada");
-  });
+  const compose = (fields: [string, string][]) => composeSubmission({ inbox: "Contact", subject: "s", fields, url: "https://x.example/inboxes/1", recordId: "r", at: 0 });
   it("escapes values in html and sets reply-to only for valid emails", () => {
-    const ok = composeSubmission(inbox, [["name", "<script>x</script>"], ["email", "a@b.co"]], { recordId: "r", origin: null, country: null, at: 0 });
+    const ok = compose([["name", "<script>x</script>"], ["email", "a@b.co"]]);
     expect(ok.html).not.toContain("<script>");
     expect(ok.replyTo).toBe("a@b.co");
-    const bad = composeSubmission(inbox, [["email", "a@b.co\nBcc: x@y.z"]], { recordId: "r", origin: null, country: null, at: 0 });
-    expect(bad.replyTo).toBeNull();
+    expect(compose([["email", "a@b.co\nBcc: x@y.z"]]).replyTo).toBeNull();
   });
 });
-

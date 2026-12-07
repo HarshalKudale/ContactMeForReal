@@ -17,17 +17,18 @@ export async function maybeRunMaintenance(env: Env): Promise<void> {
   await retentionPurge(env);
 }
 
+/**
+ * Deletes finished messages (done or failed) once they are older than their inbox keeps them: its own setting, else the
+ * instance default, where 0 means forever. Unread and claimed messages are work nobody has finished, so they stay.
+ */
 export async function retentionPurge(env: Env): Promise<void> {
   const def = await getDefaultRetention(env);
   const now = Date.now();
-  // Per-inbox overrides first, then the instance default for the rest (retention 0 = keep forever).
   await env.DB.prepare(
-    "DELETE FROM messages WHERE mapping_id IN (SELECT id FROM mappings WHERE retention_days IS NOT NULL AND retention_days > 0) " +
-      "AND created_at < ? - (SELECT retention_days FROM mappings WHERE id = messages.mapping_id) * 86400000",
-  ).bind(now).run();
-  if (def > 0) {
-    await env.DB.prepare("DELETE FROM messages WHERE created_at < ? AND mapping_id IN (SELECT id FROM mappings WHERE retention_days IS NULL)")
-      .bind(now - def * 86400_000).run();
-  }
+    `DELETE FROM inbox_messages WHERE status IN ('done','failed') AND EXISTS (
+       SELECT 1 FROM inboxes i WHERE i.id = inbox_messages.inbox_id
+         AND COALESCE(i.retention_days, ?) > 0 AND inbox_messages.updated_at < ? - COALESCE(i.retention_days, ?) * 86400000)`,
+  ).bind(def, now, def).run();
+  await env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now).run();
   await purgeCounters(env);
 }

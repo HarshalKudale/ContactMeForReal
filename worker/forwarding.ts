@@ -1,18 +1,25 @@
 import type { Env } from "./env";
-import type { InboxInput, InternalInbox } from "./inboxes";
+import type { ForwardProvider } from "../shared/types";
 import * as cfApi from "./cf-api";
 import { forwardingPlan } from "./plan";
 import { resendConfigured } from "./resend-api";
 
 export interface ForwardingProblem {
   code: "forwarding_needs_cloudflare" | "forwarding_needs_resend" | "unverified_recipient";
-  field: "forward_to";
+  field: "email_to";
   message: string;
   /** The addresses that still need verifying, so the dashboard can offer to send them the link. */
   missing?: string[];
 }
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+export interface EmailSettings {
+  enabled: boolean;
+  provider: ForwardProvider;
+  to: string[];
+  from: string;
+}
 
 /**
  * The rule behind "email copies are optional, and what they need depends on who sends them".
@@ -27,16 +34,16 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
  *
  * Throws what `cf-api` throws when Cloudflare can't be reached.
  */
-export async function forwardingProblem(env: Env, input: InboxInput, existing?: InternalInbox): Promise<ForwardingProblem | null> {
-  if (!input.forward_enabled) return null;
-  const sameProvider = existing?.forward_provider === input.forward_provider;
-  if (existing?.forward_enabled && sameProvider && sameSet(existing.forward_to, input.forward_to) && existing.sender_email === input.sender_email) return null;
+export async function forwardingProblem(env: Env, input: EmailSettings, existing?: EmailSettings): Promise<ForwardingProblem | null> {
+  if (!input.enabled) return null;
+  const sameProvider = existing?.provider === input.provider;
+  if (existing?.enabled && sameProvider && sameSet(existing.to, input.to) && existing.from === input.from) return null;
 
-  if (input.forward_provider === "resend") {
+  if (input.provider === "resend") {
     if (await resendConfigured(env)) return null;
     return {
       code: "forwarding_needs_resend",
-      field: "forward_to",
+      field: "email_to",
       message: "Email copies through Resend need your Resend API key. Connect it in Account settings first.",
     };
   }
@@ -44,21 +51,21 @@ export async function forwardingProblem(env: Env, input: InboxInput, existing?: 
   if (!(await cfApi.tokenConfigured(env))) {
     return {
       code: "forwarding_needs_cloudflare",
-      field: "forward_to",
+      field: "email_to",
       message: "Email copies need Cloudflare. Connect your account in Account settings first: it provides the domain the copies are sent from.",
     };
   }
   const { plan } = await forwardingPlan(env);
   if (plan === "paid") return null;
-  const alreadyChecked = existing?.forward_enabled && sameProvider ? existing.forward_to : [];
-  const toCheck = input.forward_to.filter((e) => !alreadyChecked.includes(e));
+  const alreadyChecked = existing?.enabled && sameProvider ? existing.to : [];
+  const toCheck = input.to.filter((e) => !alreadyChecked.includes(e));
   if (toCheck.length === 0) return null;
   const verified = new Set((await cfApi.listDestinations(env)).filter((a) => a.verified).map((a) => a.email));
   const missing = toCheck.filter((e) => !verified.has(e));
   if (missing.length === 0) return null;
   return {
     code: "unverified_recipient",
-    field: "forward_to",
+    field: "email_to",
     missing,
     message: `${missing.join(", ")} ${missing.length === 1 ? "isn't a verified address" : "aren't verified addresses"} yet. Cloudflare only sends to verified addresses on the Free plan. Add ${missing.length === 1 ? "it" : "them"} to be sent a verification link.`,
   };

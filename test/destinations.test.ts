@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ingest } from "../worker/routes/ingest";
-import { migrate } from "../worker/schema";
-import { sha256Hex } from "../worker/crypto";
 import {
   buildRequest, clip, clipBytes, deliver, noticeFrom, notifyDestinations, parseDestinationConfig, sealConfig, type DestinationConfig, type Notice,
 } from "../worker/destinations";
 import type { Env } from "../worker/env";
-import { sqliteD1 } from "./helpers/d1";
+import { testApp } from "./helpers/app";
 
 const DISCORD = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-ABCDEFG";
 const SLACK = "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX";
@@ -87,7 +84,7 @@ describe("destination addresses are checked hard", () => {
 
 const longText = "日本語🎉".repeat(3000);
 const big: Notice = {
-  title: longText, body: longText, tone: "danger", inbox: longText, url: "https://x.example/mail/inbox/1?m=2", at: 1_700_000_000_000,
+  title: longText, body: longText, tone: "danger", inbox: longText, url: "https://x.example/inboxes/1?m=2", at: 1_700_000_000_000,
   fields: Array.from({ length: 50 }, (_, i) => [`field-${i}-${longText.slice(0, 200)}`, longText] as [string, string]),
 };
 const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
@@ -155,10 +152,10 @@ describe("what is sent stays inside each service's limits and can't carry a stra
   });
 
   it("builds a notice from a message: title and body fields, the rest as fields, tone from the status", () => {
-    const n = noticeFrom({ inboxName: "CI", kind: "webhook", subject: "[CI] x", fields: [["title", "Build failed"], ["message", "tests/auth"], ["status", "failed"], ["source", "actions"]], url: "u", at: 1 });
+    const n = noticeFrom({ inboxName: "CI", contentType: "json", subject: "[CI] x", fields: [["title", "Build failed"], ["message", "tests/auth"], ["status", "failed"], ["source", "actions"]], url: "u", at: 1 });
     expect(n).toMatchObject({ title: "Build failed", body: "tests/auth", tone: "danger", inbox: "CI" });
     expect(n.fields).toEqual([["status", "failed"], ["source", "actions"]]);
-    expect(noticeFrom({ inboxName: "F", kind: "form", subject: "New message from Ada", fields: [["name", "Ada"], ["status", "failed"]], url: "u", at: 1 }).tone).toBeNull();
+    expect(noticeFrom({ inboxName: "F", contentType: "form", subject: "New message from Ada", fields: [["name", "Ada"], ["status", "failed"]], url: "u", at: 1 }).tone).toBeNull();
   });
 });
 
@@ -241,41 +238,36 @@ describe("delivery", () => {
   });
 });
 
-// ---- through the ingest endpoint --------------------------------------------------------------
+// ---- through a real inbox ----------------------------------------------------------------------
 
-async function setup(opts: { filters?: unknown } = {}) {
-  const { d1, raw } = sqliteD1();
-  await migrate(d1);
-  const e = { DB: d1 } as unknown as Env;
-  raw.prepare(`INSERT INTO mappings (id, slug, name, mode, kind, filters, sender_email, sender_domain, receiver_email, verified_at, created_at, updated_at) VALUES ('I', 'slug', 'Alerts', 'server', 'webhook', ?, '', '', '', 0, 1, 1)`).run(JSON.stringify(opts.filters ?? {}));
-  raw.prepare("INSERT INTO api_keys (id, mapping_id, name, scope, prefix, key_hash, created_at) VALUES ('k', 'I', 'k', 'send', 'cmfr_', ?, 1)").run(await sha256Hex("send-key"));
+async function setup() {
+  const app = await testApp();
+  const box = await app.makeInbox("Alerts");
   let n = 0;
-  const add = async (type: "discord" | "slack" | "ntfy", cfg: DestinationConfig, extra: { enabled?: number; rules?: unknown[] } = {}) => {
+  const add = async (type: "discord" | "slack" | "ntfy", cfg: DestinationConfig, extra: { enabled?: number } = {}) => {
     const id = `d${++n}`;
-    raw.prepare("INSERT INTO destinations (id, mapping_id, type, name, summary, config, enabled, rules, created_at) VALUES (?, 'I', ?, ?, 's', ?, ?, ?, ?)")
-      .run(id, type, type, await sealConfig(e, id, cfg), extra.enabled ?? 1, JSON.stringify(extra.rules ?? []), n);
+    app.raw.prepare("INSERT INTO destinations (id, inbox_id, type, name, summary, config, enabled, created_at) VALUES (?, ?, ?, ?, 's', ?, ?, ?)")
+      .run(id, box.id, type, type, await sealConfig(app.env, id, cfg), extra.enabled ?? 1, n);
     return id;
   };
-  const pending: Promise<unknown>[] = [];
-  const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p.catch(() => {})), passThroughOnException() {} } as unknown as ExecutionContext;
-  const post = async (body: unknown, headers: Record<string, string> = { authorization: "Bearer send-key" }) => {
-    const r = await ingest.request("/send/slug", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, e, ctx);
-    await Promise.all(pending.splice(0));
+  const send = async (body: object) => {
+    const r = await app.post(box, body);
+    await app.settle();
     return r;
   };
-  const row = (id: string) => raw.prepare("SELECT last_status, last_error FROM destinations WHERE id = ?").get(id) as { last_status: string | null; last_error: string | null };
-  return { e, raw, add, post, row };
+  const row = (id: string) => app.raw.prepare("SELECT last_status, last_error, last_at FROM destinations WHERE id = ?").get(id) as { last_status: string | null; last_error: string | null; last_at: number };
+  return { ...app, box, add, send, row };
 }
 
-describe("destinations through the ingest endpoint", () => {
-  it("a stored message is pushed to every enabled destination, with the headline from the payload", async () => {
-    const { add, post, row } = await setup();
+describe("destinations on a new message", () => {
+  it("is pushed to every enabled destination, with the headline from the payload", async () => {
+    const { add, send, row } = await setup();
     const fetchMock = vi.fn(async (url: string) => (url.includes("hooks.slack") ? res(200, "ok") : res(204)));
     vi.stubGlobal("fetch", fetchMock);
     const a = await add("discord", { url: DISCORD });
     const b = await add("slack", { url: SLACK });
     await add("ntfy", { server: "https://ntfy.sh", topic: "off" }, { enabled: 0 });
-    expect((await post({ title: "Build 42 failed", message: "tests/auth", status: "failed" })).status).toBe(200);
+    expect((await send({ title: "Build 42 failed", message: "tests/auth", status: "failed" })).status).toBe(201);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const discordBody = JSON.parse((fetchMock.mock.calls.find((c) => String(c[0]).includes("discord")) as unknown as [string, RequestInit])[1].body as string);
     expect(discordBody.embeds[0].title).toBe("Build 42 failed");
@@ -283,55 +275,33 @@ describe("destinations through the ingest endpoint", () => {
     expect(row(b).last_status).toBe("ok");
   });
 
-  it("rules decide per destination", async () => {
-    const { add, post } = await setup();
-    const f = vi.fn(async () => res(204));
-    vi.stubGlobal("fetch", f);
-    await add("discord", { url: DISCORD }, { rules: [{ field: "status", op: "is", value: "error" }] });
-    await post({ title: "fine", status: "ok" });
-    expect(f).not.toHaveBeenCalled();
-    await post({ title: "bad", status: "error" });
-    expect(f).toHaveBeenCalledTimes(1);
-  });
-
-  it("spam, filtered and unauthorised requests never notify", async () => {
-    const { add, post } = await setup({ filters: { requiredFields: ["must"] } });
-    const f = vi.fn(async () => res(204));
-    vi.stubGlobal("fetch", f);
-    await add("discord", { url: DISCORD });
-    expect((await post({ title: "no required field" })).status).toBe(422);
-    expect((await post({ title: "x" }, {})).status).toBe(401);
-    expect(f).not.toHaveBeenCalled();
-  });
-
   it("a failing destination is recorded, doesn't change the sender's answer, and doesn't stop the others", async () => {
-    const { add, post, row } = await setup();
+    const { add, send, row } = await setup();
     vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("discord") ? res(400, '{"message":"Invalid Webhook Token"}') : res(200, "ok"))));
     const bad = await add("discord", { url: DISCORD });
     const good = await add("slack", { url: SLACK });
-    const r = await post({ title: "hi" });
-    expect(r.status).toBe(200);
+    expect((await send({ title: "hi" })).status).toBe(201);
     expect(row(bad)).toMatchObject({ last_status: "failed", last_error: expect.stringContaining("Invalid Webhook Token") });
     expect(row(good).last_status).toBe("ok");
   });
 
   it("only writes the result when it changes", async () => {
-    const { add, post, raw } = await setup();
+    const { add, send, row } = await setup();
     vi.stubGlobal("fetch", vi.fn(async () => res(204)));
     const id = await add("discord", { url: DISCORD });
-    await post({ title: "1" });
-    const first = (raw.prepare("SELECT last_at FROM destinations WHERE id = ?").get(id) as { last_at: number }).last_at;
+    await send({ title: "1" });
+    const first = row(id).last_at;
     await new Promise((r) => setTimeout(r, 5));
-    await post({ title: "2" });
-    expect((raw.prepare("SELECT last_at FROM destinations WHERE id = ?").get(id) as { last_at: number }).last_at).toBe(first);
+    await send({ title: "2" });
+    expect(row(id).last_at).toBe(first);
   });
 
   it("an unreadable saved config fails that destination only", async () => {
-    const { add, e, raw, row } = await setup();
+    const { add, env, raw, row, box } = await setup();
     vi.stubGlobal("fetch", vi.fn(async () => res(204)));
     const id = await add("discord", { url: DISCORD });
     raw.prepare("UPDATE destinations SET config = 'garbage' WHERE id = ?").run(id);
-    const out = await notifyDestinations(e, "I", notice, []);
+    const out = await notifyDestinations(env, box.id, notice, []);
     expect(out).toEqual({ attempted: 1, failed: 1 });
     expect(row(id).last_error).toMatch(/can't be read/);
   });

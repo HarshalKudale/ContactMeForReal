@@ -69,7 +69,7 @@ export async function readCapped(req: Request, limit: number): Promise<Uint8Arra
   return out;
 }
 
-function flatten(v: unknown): string {
+export function flatten(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "boolean") return String(v);

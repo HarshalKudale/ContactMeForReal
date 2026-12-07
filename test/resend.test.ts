@@ -2,10 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forwardingProblem } from "../worker/forwarding";
 import { bustCaches } from "../worker/cf-api";
 import { bustResendCache, inspectResendKey, saveResendKey, sendViaResend, ResendError } from "../worker/resend-api";
-import { parseInboxInput, type InternalInbox } from "../worker/inboxes";
 import { migrate } from "../worker/schema";
 import { sendMail } from "../worker/mail";
-import { subjectFor } from "../worker/mail";
 import type { Env } from "../worker/env";
 import { sqliteD1 } from "./helpers/d1";
 
@@ -28,8 +26,8 @@ async function env(withKey: boolean): Promise<Env> {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-const on = (provider: string, to: string[]) => parseInboxInput({ name: "Agent", mode: "server", forward_enabled: true, forward_provider: provider, forward_to: to, sender_email: "bot@example.com" });
-const existing = (provider: string, to: string[]) => ({ ...on(provider, to), id: "i1" }) as unknown as InternalInbox;
+const on = (provider: "cloudflare" | "resend", to: string[]) => ({ enabled: true, provider, to, from: "bot@example.com" });
+const existing = on;
 
 describe("sending through Resend", () => {
   it("posts what Resend documents: Bearer key, from as 'Name <addr>', to list, reply_to", async () => {
@@ -113,13 +111,5 @@ describe("the forwarding rule per provider", () => {
 
   it("an unchanged Resend inbox saves even if the key is gone", async () => {
     expect(await forwardingProblem(await env(false), on("resend", ["me@gmail.com"]), existing("resend", ["me@gmail.com"]))).toBeNull();
-  });
-});
-
-describe("webhook friendliness", () => {
-  it("uses the payload's own title as the subject when the inbox has the default subject", () => {
-    const inbox = parseInboxInput({ name: "Deploys", mode: "server" });
-    expect(subjectFor(inbox, [["title", "Build 42 failed"], ["status", "failed"]])).toBe("[Deploys] Build 42 failed");
-    expect(subjectFor({ ...inbox, subject_template: "Custom {{status}}" }, [["title", "x"], ["status", "ok"]])).toBe("Custom ok");
   });
 });

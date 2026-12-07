@@ -109,7 +109,7 @@ export interface Notice {
 const BODY_FIELDS = /^(message|body|text|report|summary|comments?|details|question|feedback|description|content)$/i;
 const TITLE_FIELDS = /^(title|subject)$/i;
 
-export function noticeFrom(o: { inboxName: string; kind: string; subject: string; fields: [string, string][]; url: string; at: number }): Notice {
+export function noticeFrom(o: { inboxName: string; contentType: string; subject: string; fields: [string, string][]; url: string; at: number }): Notice {
   const find = (re: RegExp) => o.fields.find(([k, v]) => re.test(k) && v.trim());
   const titleField = find(TITLE_FIELDS);
   const bodyField = find(BODY_FIELDS);
@@ -118,7 +118,8 @@ export function noticeFrom(o: { inboxName: string; kind: string; subject: string
     title: (titleField?.[1].trim() || o.subject || "New message").replace(/\s+/g, " "),
     body: bodyField?.[1].trim() ?? "",
     fields: rest,
-    tone: o.kind === "form" ? null : (severityFromFields(o.fields)?.tone ?? null),
+    // A visitor's form field called "status" says nothing about how urgent it is.
+    tone: o.contentType === "form" ? null : (severityFromFields(o.fields)?.tone ?? null),
     inbox: o.inboxName,
     url: o.url,
     at: o.at,
@@ -251,13 +252,13 @@ export async function deliver(env: Env, type: DestinationType, cfg: DestinationC
 // ---- stored destinations ----------------------------------------------------------------------
 
 export interface DestinationRow {
-  id: string; mapping_id: string; type: string; name: string; summary: string; config: string; enabled: number; rules: string;
+  id: string; inbox_id: string; type: string; name: string; summary: string; config: string; enabled: number; rules: string;
   last_status: string | null; last_error: string | null; last_at: number | null; created_at: number;
 }
 
 export function rowToDestination(r: DestinationRow): Destination {
   return {
-    id: r.id, inbox_id: r.mapping_id, type: r.type as DestinationType, name: r.name, summary: r.summary, enabled: !!r.enabled, rules: storedRules(r.rules),
+    id: r.id, inbox_id: r.inbox_id, type: r.type as DestinationType, name: r.name, summary: r.summary, enabled: !!r.enabled, rules: storedRules(r.rules),
     last_status: r.last_status === "ok" || r.last_status === "failed" ? r.last_status : null, last_error: r.last_error, last_at: r.last_at, created_at: r.created_at,
   };
 }
@@ -289,7 +290,7 @@ export async function deliverRow(env: Env, r: DestinationRow, notice: Notice): P
 export async function notifyDestinations(env: Env, inboxId: string, notice: Notice, fields: [string, string][], opts: { ignoreRules?: boolean } = {}): Promise<{ attempted: number; failed: number }> {
   let rows: DestinationRow[] = [];
   try {
-    rows = (await env.DB.prepare("SELECT * FROM destinations WHERE mapping_id = ? AND enabled = 1 ORDER BY created_at").bind(inboxId).all<DestinationRow>()).results;
+    rows = (await env.DB.prepare("SELECT * FROM destinations WHERE inbox_id = ? AND enabled = 1 ORDER BY created_at").bind(inboxId).all<DestinationRow>()).results;
   } catch (e) {
     console.error("couldn't load destinations", e);
     return { attempted: 0, failed: 0 };

@@ -1,11 +1,5 @@
 // Types shared between the Worker and the dashboard SPA.
 
-export type InboxMode = "server" | "browser";
-export type InboxStatus = "active" | "paused";
-/** `received`: accepted and stored. `filtered` / `honeypot`: rejected as spam; kept in the Spam folder for review. */
-export type MessageStatus = "received" | "filtered" | "honeypot";
-/** What happened when a stored message was forwarded by email. `null` on a message means it wasn't forwarded. */
-export type ForwardStatus = "sent" | "failed";
 export type WorkersPlan = "free" | "paid";
 /** `auto` follows what Cloudflare reports for the connected token; `free`/`paid` are a manual override. */
 export type WorkersPlanSetting = "auto" | WorkersPlan;
@@ -36,85 +30,19 @@ export interface Filters {
 export const DEFAULT_FILTERS: Filters = {
   requiredFields: [],
   allowedFields: [],
-  maxFieldLength: 5000,
-  maxLinks: 3,
+  maxFieldLength: 20000,
+  maxLinks: null,
   blockedKeywords: [],
   blockedEmailDomains: [],
   allowedEmailDomains: [],
   blockedIps: [],
-  stripHtml: true,
+  stripHtml: false,
   requireValidReplyTo: false,
 };
 
-/**
- * What an inbox is for. It decides how the dashboard shows it (who a message is "from", what leads the list), never how it
- * behaves: authentication (`mode`), filters and forwarding are separate settings.
- */
-export type InboxKind = "form" | "webhook" | "generic";
-
-/** Who sends the email copies. More ways to forward (chat, push) can sit beside these later. */
+/** Who sends the email copies. */
 export type ForwardProvider = "cloudflare" | "resend";
 
-/** One inbox: a place where a form, a backend, a webhook or an agent delivers messages. Optionally forwards a copy by email. */
-export interface Inbox {
-  id: string;
-  /** The random id in the public address `/v1/send/<slug>`. */
-  slug: string;
-  name: string;
-  description: string;
-  status: InboxStatus;
-  mode: InboxMode;
-  kind: InboxKind;
-  /** Signed webhooks. The secret itself is never sent to the dashboard. */
-  signing_scheme: SigningScheme;
-  signing_configured: boolean;
-  /** Email copies are only sent for messages that match. Empty means every message. */
-  forward_rules: MatchRule[];
-  /** Email forwarding is optional. When off, messages only land in this inbox. */
-  forward_enabled: boolean;
-  /** Which service sends the email copies. */
-  forward_provider: ForwardProvider;
-  /** Addresses that get a copy of every message while forwarding is on. */
-  forward_to: string[];
-  /** The address forwarded mail comes from (on a domain onboarded for Email Sending). "" until forwarding is set up. */
-  sender_email: string;
-  sender_name: string;
-  /** Subject of the stored message and of the forwarded email. */
-  subject_template: string;
-  reply_to_field: string;
-  allowed_origins: string[];
-  honeypot_field: string;
-  /** Never returned in full: "" when unset, "••••" + last 4 chars when set. */
-  turnstile_secret: string;
-  turnstile_enabled: boolean;
-  filters: Filters;
-  rate_limit_max: number;
-  rate_limit_window: number;
-  daily_limit: number;
-  retention_days: number | null;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface InboxWithStats extends Inbox {
-  stats: {
-    /** Messages in the inbox (spam excluded). */
-    total: number;
-    unread: number;
-    /** Filtered + honeypot messages waiting in Spam. */
-    spam: number;
-    /** Received messages whose email forward failed. */
-    forward_failed: number;
-    /** Chat / push destinations, and how many of the enabled ones failed their last delivery. */
-    destinations: number;
-    destination_failed: number;
-    last_at: number | null;
-  };
-}
-
-/** `send` posts messages into an inbox; `read` lists them (and marks them read) over REST. */
-/** send: header key that posts. read: header key that reads. hook: a key that goes in the URL (`?key=`) for senders that can't set headers; it can only post. */
-export type KeyScope = "send" | "read" | "hook";
 /** One condition on a message's fields. A list of them must all hold ("only when severity is error"). */
 export interface MatchRule { field: string; op: "is" | "is_not" | "contains" | "exists"; value: string }
 
@@ -136,50 +64,6 @@ export interface Destination {
   created_at: number;
 }
 
-/** How a server inbox verifies signed webhooks: none, GitHub-style, or Standard Webhooks. */
-export type SigningScheme = "" | "github" | "standard";
-
-export interface ApiKey {
-  id: string;
-  inbox_id: string;
-  name: string;
-  scope: KeyScope;
-  prefix: string;
-  created_at: number;
-  last_used_at: number | null;
-  revoked_at: number | null;
-}
-
-export interface MessageRecord {
-  id: string;
-  inbox_id: string;
-  inbox_name?: string;
-  inbox_kind?: InboxKind;
-  inbox_slug?: string;
-  status: MessageStatus;
-  is_test: boolean;
-  read: boolean;
-  starred: boolean;
-  /** Why a spam message was rejected. */
-  error_code: string | null;
-  error_message: string | null;
-  subject: string;
-  reply_to: string | null;
-  payload: [string, string][];
-  forward_status: ForwardStatus | null;
-  forward_to: string[];
-  forward_error_code: string | null;
-  forward_error_message: string | null;
-  email_id: string | null;
-  visitor_hash: string | null;
-  country: string | null;
-  origin: string | null;
-  user_agent: string | null;
-  auth_via: string | null;
-  duration_ms: number | null;
-  created_at: number;
-}
-
 export interface SessionInfo {
   /** `setup`: there is no owner account yet, so the first-launch page is shown. */
   mode: "password" | "access" | "setup";
@@ -187,7 +71,7 @@ export interface SessionInfo {
   app_mode: "selfhosted" | "cloud";
   authenticated: boolean;
   email?: string;
-  /** The first account. Only it sees the form and webhook inboxes and the instance settings. */
+  /** The first account. Only it sees the instance settings and can send email copies. */
   owner?: boolean;
   version: string;
 }
@@ -206,26 +90,6 @@ export interface InstanceInfo {
     /** What Cloudflare reported for the connected token, when it could tell. Best effort. */
     plan_detected: WorkersPlan | null;
   };
-  inboxes: number;
-}
-
-export interface AnalyticsPoint {
-  /** ISO date (YYYY-MM-DD) or ISO hour (YYYY-MM-DDTHH:00) in UTC. */
-  bucket: string;
-  received: number;
-  filtered: number;
-  honeypot: number;
-}
-
-export interface Analytics {
-  range: string;
-  granularity: "hour" | "day";
-  totals: { total: number; received: number; filtered: number; honeypot: number; forwarded: number; forward_failed: number };
-  series: AnalyticsPoint[];
-  by_inbox: { inbox_id: string; name: string; slug: string; received: number; filtered: number; honeypot: number }[];
-  top_origins: { origin: string; count: number }[];
-  top_countries: { country: string; count: number }[];
-  errors: { code: string; count: number }[];
 }
 
 export interface DestinationAddress {
@@ -234,7 +98,7 @@ export interface DestinationAddress {
   verified: boolean;
   created: string | null;
   verified_at: string | null;
-  /** Names of inboxes currently forwarding to this address. */
+  /** Names of inboxes currently emailing copies to this address. */
   used_by: string[];
 }
 
@@ -260,8 +124,6 @@ export interface OnboardedDomain {
   records: SendingDnsRecord[];
 }
 
-export const RESERVED_FIELDS = ["cf-turnstile-response", "_redirect"] as const;
-
 /** A sending domain in the connected Resend account. `verified` means Resend will send from it. */
 export interface ResendDomain {
   name: string;
@@ -269,26 +131,48 @@ export interface ResendDomain {
   verified: boolean;
 }
 
-// ---- agent inboxes --------------------------------------------------------------------------
+// ---- inboxes ---------------------------------------------------------------------------------
 
 export type QueueStatus = "unread" | "claimed" | "done" | "failed";
 
-export interface AgentInbox {
+/** One inbox. There is only one kind: forms, scripts, webhooks and agents all post into it and agents work it. */
+export interface Inbox {
   id: string;
   slug: string;
   name: string;
   description: string | null;
   default_lease_seconds: number;
   created_at: number;
+
   forward_url: string | null;
   forward_events: string[];
   forward_secret_set: boolean;
   forward_last_status: "ok" | "failed" | null;
   forward_last_error: string | null;
   forward_last_at: number | null;
+
+  /** Protection for posts made with the ingest key. Websites allowed to send from the browser; empty means no list. */
+  allowed_origins: string[];
+  honeypot_field: string;
+  turnstile_set: boolean;
+  filters: Filters;
+  /** 0 means no daily cap. */
+  daily_limit: number;
+  /** Days finished messages are kept. null: the instance default. 0: forever. */
+  retention_days: number | null;
+
+  email_enabled: boolean;
+  email_provider: ForwardProvider;
+  email_to: string[];
+  email_from: string;
+  /** Email copies are only sent for messages that match. Empty means every message. */
+  email_rules: MatchRule[];
+  email_last_status: "ok" | "failed" | null;
+  email_last_error: string | null;
+  email_last_at: number | null;
 }
 
-export interface AgentMessage {
+export interface Message {
   id: string;
   inbox_id: string;
   source: string | null;
@@ -304,7 +188,7 @@ export interface AgentMessage {
   updated_at: number;
 }
 
-export interface AgentReply {
+export interface Reply {
   id: string;
   message_id: string;
   sender_type: "human" | "agent";

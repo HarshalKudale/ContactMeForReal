@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
 import type { Env } from "../worker/env";
-import { addAgentInbox, migrate } from "../worker/schema";
+import { migrate } from "../worker/schema";
 import { sqliteD1 } from "./helpers/d1";
 
 // Everything goes through the Worker's real `fetch`, so routing, schema setup and auth are exercised too.
@@ -240,14 +240,11 @@ describe("manual moves and replies", () => {
   });
 });
 
-describe("migration v7", () => {
-  it("is safe to run again, leaves the form tables alone and cascades from the inbox", async () => {
+describe("deleting an inbox", () => {
+  it("takes its messages and replies with it", async () => {
     const box = await makeInbox();
     const id = await send(box);
     await call("POST", `/api/messages/${id}/replies`, { key: box.agent, body: { body: "hi", sender_name: "a" } });
-    await addAgentInbox(env.DB);
-    expect(raw.prepare("SELECT COUNT(*) AS n FROM inbox_messages").get()).toEqual({ n: 1 });
-    expect(raw.prepare("SELECT COUNT(*) AS n FROM messages").get()).toEqual({ n: 0 });
     raw.exec("DELETE FROM inboxes");
     expect(raw.prepare("SELECT COUNT(*) AS n FROM inbox_messages").get()).toEqual({ n: 0 });
     expect(raw.prepare("SELECT COUNT(*) AS n FROM message_replies").get()).toEqual({ n: 0 });
