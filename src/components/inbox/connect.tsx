@@ -12,7 +12,7 @@ export function SecretLine({ label, value }: { label: string; value: string }) {
 }
 
 /** Ready-to-paste ways in. Keys we no longer have are left as placeholders. */
-export function Snippets({ inboxId, ingestKey, agentKey }: { inboxId: string; ingestKey?: string; agentKey?: string }) {
+export function Snippets({ inboxId, honeypot, ingestKey, agentKey }: { inboxId: string; honeypot: string; ingestKey?: string; agentKey?: string }) {
   const base = window.location.origin;
   const ingest = ingestKey ?? "<INGEST_KEY>";
   const agent = agentKey ?? "<AGENT_KEY>";
@@ -22,9 +22,17 @@ export function Snippets({ inboxId, ingestKey, agentKey }: { inboxId: string; in
   -d '{"title":"Hello","message":"From curl"}'`;
   const form = `<form action="${base}/api/inboxes/${inboxId}/messages?key=${ingest}" method="POST">
   <input name="subject" placeholder="Subject">
-  <textarea name="message" required></textarea>
+  <input name="email" type="email" placeholder="Email">
+  <textarea name="message" required></textarea>${honeypot ? `
+  <!-- spam trap: leave hidden and empty -->
+  <input name="${honeypot}" tabindex="-1" autocomplete="off" style="display:none">` : ""}
   <button>Send</button>
 </form>`;
+  const script = `await fetch("${base}/api/inboxes/${inboxId}/messages", {
+  method: "POST",
+  headers: { Authorization: "Bearer ${ingest}", "Content-Type": "application/json" },
+  body: JSON.stringify({ email, message }),
+});`;
   const claim = `curl -X POST ${base}/api/inboxes/${inboxId}/claim \\
   -H "Authorization: Bearer ${agent}" \\
   -d '{"worker_id":"agent-1"}'`;
@@ -33,6 +41,7 @@ export function Snippets({ inboxId, ingestKey, agentKey }: { inboxId: string; in
     <div className="min-w-0 space-y-3">
       <CodeBlock title="Send a message (curl)" code={curl} />
       <CodeBlock title="HTML form (the ingest key can only post)" code={form} />
+      <CodeBlock title="From your website with JavaScript (add the site under Protection)" code={script} />
       <CodeBlock title="Agent: claim the next message" code={claim} />
       <CodeBlock title="MCP client config" code={mcp} />
     </div>

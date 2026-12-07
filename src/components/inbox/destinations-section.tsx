@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { MatchRulesEditor } from "@/components/match-rules";
-import { ApiError, api, MAIL_KEYS, timeAgo, useApiMutation } from "@/lib/api";
+import { ApiError, request, timeAgo, useApiMutation } from "@/lib/api";
+import { QUEUE_KEYS } from "@/lib/queue";
 import type { Destination, DestinationType, MatchRule } from "@shared/types";
 
 const TYPES: { value: DestinationType; title: string; hint: string }[] = [
@@ -29,7 +30,7 @@ function AddDialog({ inboxId, open, onOpenChange }: { inboxId: string; open: boo
   const [cfg, setCfg] = useState<Record<string, string>>({});
   const [rules, setRules] = useState<MatchRule[]>([]);
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
-  const create = useApiMutation((body: unknown) => api(`/inboxes/${inboxId}/destinations`, { method: "POST", body }), [["inbox", inboxId], ...MAIL_KEYS]);
+  const create = useApiMutation((body: unknown) => request(`/api/inboxes/${inboxId}/destinations`, { method: "POST", body }), QUEUE_KEYS);
   const set = (k: string, v: string) => { setCfg((c) => ({ ...c, [k]: v })); setError(null); };
   const reset = () => { setCfg({}); setName(""); setRules([]); setError(null); setType("discord"); };
   const bad = (f: string) => error?.field === f;
@@ -132,10 +133,9 @@ function AddDialog({ inboxId, open, onOpenChange }: { inboxId: string; open: boo
 function Row({ d, inboxId }: { d: Destination; inboxId: string }) {
   const [editing, setEditing] = useState(false);
   const [rules, setRules] = useState<MatchRule[]>(d.rules);
-  const keys = [["inbox", inboxId], ...MAIL_KEYS];
-  const patch = useApiMutation((body: unknown) => api(`/inboxes/${inboxId}/destinations/${d.id}`, { method: "PATCH", body }), keys);
-  const remove = useApiMutation(() => api(`/inboxes/${inboxId}/destinations/${d.id}`, { method: "DELETE" }), keys);
-  const test = useApiMutation(() => api(`/inboxes/${inboxId}/destinations/${d.id}/test`, { method: "POST" }), keys);
+  const patch = useApiMutation((body: unknown) => request(`/api/inboxes/${inboxId}/destinations/${d.id}`, { method: "PATCH", body }), QUEUE_KEYS);
+  const remove = useApiMutation(() => request(`/api/inboxes/${inboxId}/destinations/${d.id}`, { method: "DELETE" }), QUEUE_KEYS);
+  const test = useApiMutation(() => request(`/api/inboxes/${inboxId}/destinations/${d.id}/test`, { method: "POST" }), QUEUE_KEYS);
   const Icon = TYPE_ICON[d.type];
   const run = async (fn: () => Promise<unknown>, ok?: string) => { try { await fn(); if (ok) toast.success(ok); } catch (e) { toast.error((e as Error).message); } };
 
@@ -168,7 +168,7 @@ function Row({ d, inboxId }: { d: Destination; inboxId: string }) {
   );
 }
 
-/** Chat and push services. Unlike the email settings, each change here is saved straight away (there is nothing to "Save"). */
+/** Chat and push services. Each change here is saved straight away. */
 export function DestinationsSection({ inboxId, destinations }: { inboxId: string; destinations: Destination[] }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -180,7 +180,7 @@ export function DestinationsSection({ inboxId, destinations }: { inboxId: string
       )}
       <div className="flex flex-wrap items-center gap-3">
         <Button size="sm" onClick={() => setAdding(true)} disabled={destinations.length >= 5}><Plus /> Add destination</Button>
-        <span className="text-xs text-muted-foreground">Saved as soon as you add or change one: no need for “Save changes”.{destinations.length >= 5 && " (5 is the most per inbox.)"}</span>
+        {destinations.length >= 5 && <span className="text-xs text-muted-foreground">5 is the most per inbox.</span>}
       </div>
       <AddDialog inboxId={inboxId} open={adding} onOpenChange={setAdding} />
     </div>

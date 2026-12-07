@@ -6,13 +6,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { timeAgo } from "@/lib/api";
 import { countLabel, leaseLabel, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow } from "@/lib/queue";
 import { cn } from "@/lib/utils";
-import type { AgentMessage, QueueStatus } from "@shared/types";
+import type { Message, QueueStatus } from "@shared/types";
 
 const DRAG_TYPE = "application/x-mailless-message";
 
 /** The four statuses as columns. Cards move by dragging, or with the card's menu. */
 export function Board({ columns, counts, onOpen, onMove }: {
-  columns: Record<QueueStatus, AgentMessage[]>;
+  columns: Record<QueueStatus, Message[]>;
   counts: Record<QueueStatus, number>;
   onOpen: (id: string) => void;
   onMove: (id: string, status: QueueStatus) => void;

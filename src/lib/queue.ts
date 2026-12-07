@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { request } from "@/lib/api";
-import type { AgentInbox, AgentMessage, AgentReply, QueueStatus } from "@shared/types";
+import type { Destination, Inbox, Message, QueueStatus, Reply } from "@shared/types";
 
 export const STATUS_ORDER: QueueStatus[] = ["unread", "claimed", "failed", "done"];
 export const STATUS_LABEL: Record<QueueStatus, string> = { unread: "Unread", claimed: "In progress", failed: "Failed", done: "Done" };
@@ -10,25 +10,25 @@ export const PAGE_SIZE = 100;
 /** The server stops counting at 1000. */
 export const countLabel = (n: number) => (n >= 1000 ? "999+" : String(n));
 
-export type QueueListItem = AgentInbox & { unread_count: number };
+export type QueueListItem = Inbox & { unread_count: number };
 
 /** Polled slowly, so unread badges stay live: D1 bills rows read. Anything done here refreshes them at once. */
 export const useQueues = () =>
   useQuery<{ inboxes: QueueListItem[] }>({ queryKey: ["queues"], queryFn: () => request("/api/inboxes"), refetchInterval: 30_000 });
 
 export const useQueue = (id: string) =>
-  useQuery<{ inbox: AgentInbox; counts: Record<QueueStatus, number> }>({
+  useQuery<{ inbox: Inbox; counts: Record<QueueStatus, number>; destinations: Destination[]; default_retention_days: number }>({
     queryKey: ["queue", id], queryFn: () => request(`/api/inboxes/${id}`), refetchInterval: 20_000, retry: false,
   });
 
 export const queueMessagesQuery = (id: string, status: QueueStatus) => ({
   queryKey: ["queue-messages", id, status],
-  queryFn: () => request<{ messages: AgentMessage[] }>(`/api/inboxes/${id}/messages?status=${status}&limit=${PAGE_SIZE}`),
+  queryFn: () => request<{ messages: Message[] }>(`/api/inboxes/${id}/messages?status=${status}&limit=${PAGE_SIZE}`),
   refetchInterval: 20_000,
 });
 
 export const useQueueMessage = (id: string | null) =>
-  useQuery<{ message: AgentMessage & { replies: AgentReply[] } }>({
+  useQuery<{ message: Message & { replies: Reply[] } }>({
     queryKey: ["queue-message", id], queryFn: () => request(`/api/messages/${id}`), enabled: !!id, refetchInterval: 5_000, retry: false,
   });
 

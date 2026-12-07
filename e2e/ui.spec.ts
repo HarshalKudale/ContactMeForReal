@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bearer, send, shot, signIn, watch, type Box } from "./helpers";
+import { readFile } from "node:fs/promises";
+import { bearer, makeInbox, send, shot, signIn, sinkHits, SINK, watch, type Box } from "./helpers";
 
 const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const card = (page: Page, columnName: string, title: string) => column(page, columnName).getByTestId("card").filter({ hasText: title });
 const drawer = (page: Page) => page.getByRole("dialog");
 const closeDrawer = async (page: Page) => { await page.keyboard.press("Escape"); await expect(drawer(page)).toHaveCount(0); };
 
-test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
+test("inbox: create, read, reply, board, settings", async ({ page }) => {
   test.setTimeout(150_000);
   const problems = watch(page);
   const request = page.request;
@@ -14,10 +15,10 @@ test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
   for (const i of (await (await request.get("/api/inboxes")).json()).inboxes) await request.delete(`/api/inboxes/${i.id}`);
 
   // ---- create ----
-  await page.goto("/agents");
-  await expect(page.getByRole("heading", { name: "No agent inboxes yet" })).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "No inboxes yet" })).toBeVisible();
   await shot(page, "01-empty");
-  await page.getByRole("main").getByRole("button", { name: "New agent inbox" }).click();
+  await page.getByRole("main").getByRole("button", { name: "New inbox" }).click();
   await page.getByLabel("Name").fill("Support triage");
   await page.getByRole("button", { name: "Create inbox" }).click();
   await expect(page.getByRole("heading", { name: "Support triage is ready" })).toBeVisible();
@@ -25,7 +26,7 @@ test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
   const agent = (await page.getByTestId("secret-Agent key").textContent())!;
   await shot(page, "02-keys");
   await page.getByRole("button", { name: "Open inbox" }).click();
-  await expect(page).toHaveURL(/\/agents\/inb_/);
+  await expect(page).toHaveURL(/\/inboxes\/inb_/);
   const box: Box = { id: new URL(page.url()).pathname.split("/").pop()!, slug: "support-triage", ingest, agent };
 
   // ---- messages arrive while the page is open ----
@@ -166,27 +167,128 @@ test("agent inbox: create, read, reply, board, settings", async ({ page }) => {
   await drawer(page).getByRole("tab", { name: "General" }).click();
   await drawer(page).getByRole("button", { name: "Delete inbox" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete inbox" }).click();
-  await expect(page.getByRole("heading", { name: "No agent inboxes yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No inboxes yet" })).toBeVisible();
 
   // The one error we caused on purpose: the refused webhook address.
   expect(problems.filter((p) => !p.includes("status of 400"))).toEqual([]);
 });
 
-test("the existing pages still work", async ({ page }) => {
+test("alerts, form protection, auto-delete and download", async ({ page }) => {
+  test.setTimeout(150_000);
   const problems = watch(page);
-  await signIn(page.request);
-  const made = await page.request.post("/api/admin/inboxes", { data: { name: "Portfolio", mode: "server" } });
-  const { inbox, api_key } = await made.json();
-  const sent = await page.request.post(`/v1/send/${inbox.slug}`, { headers: bearer(api_key), data: { name: "Ada", email: "ada@example.com", message: "Old inbox still here" } });
-  expect(sent.ok()).toBe(true);
-  await page.goto("/mail");
-  await expect(page.getByRole("listitem").filter({ hasText: "Old inbox still here" })).toBeVisible();
-  await shot(page, "13-mail");
-  await page.goto(`/inboxes/${inbox.id}`);
-  await expect(page.getByRole("tab", { name: /Connect/ })).toBeVisible();
+  const request = page.request;
+  await signIn(request);
+  for (const i of (await (await request.get("/api/inboxes")).json()).inboxes) await request.delete(`/api/inboxes/${i.id}`);
+  const box = await makeInbox(request, "Contact form");
+  await page.goto(`/inboxes/${box.id}`);
+  const settings = drawer(page);
+  const tab = (name: string) => settings.getByRole("tab", { name }).click();
+  const openSettings = () => page.getByRole("button", { name: "Settings", exact: true }).click();
+  const origin = new URL(page.url()).origin;
+
+  // ---- a push alert ----
+  await openSettings();
+  await tab("Alerts");
+  await settings.getByRole("button", { name: "Add destination" }).click();
+  const add = page.getByRole("dialog", { name: "Add a destination" });
+  await add.getByLabel("Where to?").click();
+  await page.getByRole("option", { name: /ntfy/ }).click();
+  await add.getByRole("button", { name: "Generate" }).click();
+  const topic = await add.getByLabel("Topic").inputValue();
+  await add.getByRole("button", { name: "Add destination" }).click();
+  await expect(add).toHaveCount(0);
+  await settings.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(page.getByText("Test sent")).toBeVisible();
+  await expect.poll(async () => (await sinkHits(request)).filter((h) => h.body.includes(topic)).length).toBe(1);
+
+  // ---- email copies: connect Resend on the way and come straight back ----
+  await settings.getByRole("switch", { name: "Email a copy of each message" }).click();
+  await settings.getByText("Resend", { exact: true }).click();
+  await settings.getByRole("link", { name: "Configure Resend" }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=resend/);
+  await page.getByRole("button", { name: "I already have a key" }).click();
+  await page.locator("#resend-key").fill("re_" + "e2e".repeat(12));
+  await expect(page).toHaveURL(/settings=alerts/, { timeout: 20_000 });
+  await expect(settings.getByRole("radio", { name: /Resend/ })).toBeChecked();
+  await expect(settings.getByRole("switch", { name: "Email a copy of each message" })).toBeChecked();
+  await settings.getByRole("combobox", { name: "From domain" }).click();
+  await page.getByRole("option", { name: "example.com" }).click();
+  await settings.getByLabel("Send copies to").fill("me@example.org");
+  await settings.getByRole("button", { name: "Add", exact: true }).click();
+  await settings.getByRole("button", { name: "Save email" }).click();
+  await expect(page.getByText("Email copies saved")).toBeVisible();
+  await settings.getByRole("button", { name: "Send test" }).click();
+  await expect(page.getByText("Test email sent")).toBeVisible();
+  await expect(settings).toContainText(/Last email .*: sent/);
+  await shot(page, "30-alerts");
+
+  // ---- form protection, checked with a real browser on another origin ----
+  const site = await page.context().newPage();
+  await site.goto(`${SINK}/site`);
+  const fromSite = (body: object) =>
+    site.evaluate(async ([url, key, data]) => {
+      try {
+        const r = await fetch(url as string, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: data as string });
+        return r.status;
+      } catch {
+        return "blocked";
+      }
+    }, [`${origin}/api/inboxes/${box.id}/messages`, box.ingest, JSON.stringify(body)] as const);
+  expect(await fromSite({ message: "before the site is allowed" })).toBe("blocked");
+
+  await tab("Protection");
+  await settings.getByLabel("Allowed websites").fill(SINK);
+  await settings.getByLabel("Allowed websites").press("Enter");
+  await settings.getByText("Content filters").click();
+  await settings.getByLabel("Required fields").fill("email");
+  await settings.getByLabel("Required fields").press("Enter");
+  await settings.getByRole("button", { name: "Save protection" }).click();
+  await expect(page.getByText("Protection saved")).toBeVisible();
+  await shot(page, "31-protection");
+
+  expect(await fromSite({ message: "no email" })).toBe(422);
+  expect(await fromSite({ email: "bot@example.com", _gotcha: "filled" })).toBe(201);
+  expect(await fromSite({ email: "visitor@example.com", message: "From the website" })).toBe(201);
+  await site.close();
+  await expect.poll(async () => (await sinkHits(request)).filter((h) => h.url === "/emails" && h.body.includes("From the website")).length).toBe(1);
+  await expect.poll(async () => (await sinkHits(request)).filter((h) => h.body.includes(topic) && h.body.includes("From the website")).length).toBe(1);
+
+  await tab("Connect");
+  await expect(settings).toContainText(`name="_gotcha"`);
+
+  // ---- auto-delete and download ----
+  await tab("General");
+  await settings.getByLabel("Delete finished messages after (days)").fill("30");
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  const [file] = await Promise.all([page.waitForEvent("download"), settings.getByRole("button", { name: "Download" }).click()]);
+  const csv = await readFile((await file.path())!, "utf8");
+  expect(file.suggestedFilename()).toMatch(/^mailless-contact-form-.*\.csv$/);
+  expect(csv).toContain("From the website");
+  expect(csv).not.toContain("bot@example.com");
+  await shot(page, "32-general");
+  expect((await (await request.get(`/api/inboxes/${box.id}`)).json()).inbox.retention_days).toBe(30);
+
+  // ---- the link in an alert opens that message ----
+  const email = (await sinkHits(request)).find((h) => h.url === "/emails" && h.body.includes("From the website"))!;
+  const link = new RegExp(`/inboxes/${box.id}\\?m=msg_\\w+`).exec(email.body)![0];
+  await page.goto(link);
+  await expect(drawer(page)).toContainText("visitor@example.com");
+  await page.keyboard.press("Escape");
+
+  // ---- on a phone ----
+  await page.setViewportSize({ width: 390, height: 780 });
+  for (const [name, file] of [["Alerts", "33-alerts-phone"], ["Protection", "34-protection-phone"], ["General", "35-general-phone"]]) {
+    await page.goto(`/inboxes/${box.id}?settings=${name.toLowerCase()}`);
+    await expect(settings.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    await shot(page, file);
+    expect(await settings.evaluate((d) => d.scrollWidth <= d.clientWidth + 1), `${name} fits a phone`).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/settings");
-  await expect(page.getByRole("tab").first()).toBeVisible();
-  await page.goto("/insights");
-  await expect(page.getByRole("heading").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
+  await shot(page, "36-account-dark");
+
   expect(problems).toEqual([]);
 });

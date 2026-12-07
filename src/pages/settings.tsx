@@ -16,7 +16,8 @@ import { CloudflareConnect } from "@/components/cloudflare-connect";
 import { ResendConnect } from "@/components/resend-connect";
 import { PlanCard, VerifiedAddresses } from "@/components/cloudflare-account";
 import { safeReturn } from "@/lib/nav";
-import { ExportCard } from "@/components/export-card";
+import { Download } from "@/components/inbox/download";
+import { useQueues } from "@/lib/queue";
 
 function RetentionSetting({ days }: { days: number }) {
   const [value, setValue] = useState(String(days));
@@ -29,13 +30,23 @@ function RetentionSetting({ days }: { days: number }) {
       e.preventDefault();
       try { await save.mutateAsync(n); toast.success("Retention saved"); } catch (err) { toast.error((err as Error).message); }
     }}>
-      <label className="text-sm font-medium" htmlFor="retention">Keep messages for (days)</label>
+      <label className="text-sm font-medium" htmlFor="retention">Delete finished messages after (days)</label>
       <div className="flex max-w-xs gap-2">
         <Input id="retention" inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" variant="outline" disabled={!valid || save.isPending || n === days}>{save.isPending && <Loader2 className="animate-spin" />} Save</Button>
       </div>
       <p className="text-xs text-muted-foreground">Use 0 to keep them forever. An inbox can override this in its own settings.</p>
     </form>
+  );
+}
+
+function ExportEverything() {
+  const inboxes = useQueues().data?.inboxes ?? [];
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Download</CardTitle><CardDescription>The messages and replies from all your inboxes. The file has no keys or secrets.</CardDescription></CardHeader>
+      <CardContent><Download inboxes={inboxes} /></CardContent>
+    </Card>
   );
 }
 
@@ -77,10 +88,10 @@ function OwnerSettings({ cloud }: { cloud: boolean }) {
         {/* Every tab is a stack of cards: a title, one line saying what it does, then the controls. */}
         <TabsContent value="general" className="space-y-6 pt-4">
           <Card>
-            <CardHeader><CardTitle className="text-base">Message retention</CardTitle><CardDescription>How long messages are kept before they're deleted automatically.</CardDescription></CardHeader>
+            <CardHeader><CardTitle className="text-base">Message retention</CardTitle><CardDescription>How long done and failed messages are kept. Unread and claimed ones are never deleted.</CardDescription></CardHeader>
             <CardContent><RetentionSetting days={i.default_retention_days} /></CardContent>
           </Card>
-          <ExportCard />
+          <ExportEverything />
         </TabsContent>
 
         <TabsContent value="access" className="space-y-6 pt-4">
@@ -91,7 +102,7 @@ function OwnerSettings({ cloud }: { cloud: boolean }) {
           ) : (
             <>
               <Card>
-                <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge variant="secondary">{cloud ? "Accounts, invite only" : "One account"}</Badge></CardTitle><CardDescription>{cloud ? "You own this instance. Everyone you invite gets their own agent inboxes and can't see yours." : "You sign in with your email and password. For single sign-on, put the dashboard behind Cloudflare Access (see “Zero Trust” in the README)."}</CardDescription></CardHeader>
+                <CardHeader><CardTitle className="flex items-center gap-2 text-base">Sign-in <Badge variant="secondary">{cloud ? "Accounts, invite only" : "One account"}</Badge></CardTitle><CardDescription>{cloud ? "You own this instance. Everyone you invite gets their own inboxes and can't see yours." : "You sign in with your email and password. For single sign-on, put the dashboard behind Cloudflare Access (see “Zero Trust” in the README)."}</CardDescription></CardHeader>
               </Card>
               {cloud && <InvitesCard />}
               <ChangePasswordCard />

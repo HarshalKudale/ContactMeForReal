@@ -1,7 +1,7 @@
 {
   "name": "contactmeforreal",
   "version": "0.1.0",
-  "description": "MailLess: a self-hosted inbox for your contact forms on Cloudflare Workers. D1 storage, a mail-style dashboard, optional email copies.",
+  "description": "MailLess: inboxes for forms, webhooks and agents on Cloudflare Workers. D1 storage, a dashboard, REST and MCP, optional email and chat alerts.",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,6 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "recharts": "^3.8.0",
     "shadcn": "^4.24.1",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",

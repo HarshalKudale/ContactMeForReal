@@ -1,7 +1,5 @@
-import { useInfiniteQuery, useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
-import type {
-  Analytics, ApiKey, Destination, DestinationAddress, Inbox, InboxWithStats, InstanceInfo, MessageRecord, ResendDomain, SendingDomain, SessionInfo,
-} from "@shared/types";
+import { useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
+import type { DestinationAddress, InstanceInfo, ResendDomain, SendingDomain, SessionInfo } from "@shared/types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public field?: string, public data?: any) {
@@ -11,7 +9,7 @@ export class ApiError extends Error {
 
 type Init = { method?: string; body?: unknown };
 
-/** The dashboard's own API. */
+/** The instance's settings (the owner's). Inboxes are under `/api/inboxes`: use `request`. */
 export const api = <T,>(path: string, init: Init = {}) => request<T>(`/api/admin${path}`, init);
 
 /** Any API on this origin, with the session cookie; errors become `ApiError`. */
@@ -41,44 +39,6 @@ export const useSession = () =>
 const useOwner = () => !!useSession().data?.owner;
 
 export const useInstance = () => q<{ instance: InstanceInfo; version: string }>(["instance"], "/instance", { enabled: useOwner() });
-/**
- * Counts per inbox. Not polled: this is a GROUP BY over every message, and D1's free tier bills rows read. It refreshes on
- * window focus, after any change made here, and when the (cheap, indexed) message list notices a new message.
- */
-export const useInboxes = () => q<{ inboxes: InboxWithStats[] }>(["inboxes"], "/inboxes", { enabled: useOwner() });
-export const useInbox = (id: string) => q<{ inbox: Inbox; keys: ApiKey[]; destinations: Destination[] }>(["inbox", id], `/inboxes/${id}`);
-
-export const useAnalytics = (range: string, inbox?: string) =>
-  q<{ analytics: Analytics }>(["analytics", range, inbox ?? "all"], `/analytics?range=${range}${inbox ? `&inbox=${inbox}` : ""}`);
-
-export type Folder = "inbox" | "starred" | "spam";
-export interface MessageFilters { inbox?: string; folder?: Folder; unread?: boolean; search?: string }
-export interface MessagePage { messages: MessageRecord[]; next_before: number | null }
-/** The message list, newest first, loading older pages on demand. Re-checks every 20 s so new mail shows up. */
-export function useMessages(f: MessageFilters) {
-  return useInfiniteQuery<MessagePage, ApiError>({
-    queryKey: ["messages", f],
-    initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam }) => {
-      const p = new URLSearchParams({ limit: "30" });
-      if (f.inbox) p.set("inbox", f.inbox);
-      if (f.folder) p.set("folder", f.folder);
-      if (f.unread) p.set("unread", "1");
-      if (f.search) p.set("search", f.search);
-      if (pageParam) p.set("before", String(pageParam));
-      return api<MessagePage>(`/messages?${p}`);
-    },
-    getNextPageParam: (last) => last.next_before ?? undefined,
-    refetchInterval: 20_000,
-    placeholderData: (prev) => prev,
-  });
-}
-export const useMessage = (id: string | null) =>
-  useQuery<{ message: MessageRecord }>({ queryKey: ["message", id], queryFn: () => api(`/messages/${id}`), enabled: !!id, retry: false });
-
-/** Everything that depends on what's in the mailbox. */
-export const MAIL_KEYS: unknown[][] = [["messages"], ["message"], ["inboxes"], ["analytics"]];
-
 export const useDestinations = () =>
   q<{ configured: boolean; addresses: DestinationAddress[] }>(["destinations"], "/cloudflare/destinations", { retry: false });
 export const useResendDomains = () =>

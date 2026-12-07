@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { SecretLine, Snippets } from "@/components/agents/connect";
+import { SecretLine, Snippets } from "@/components/inbox/connect";
 import { request, useApiMutation } from "@/lib/api";
 import { QUEUE_KEYS } from "@/lib/queue";
-import type { AgentInbox } from "@shared/types";
+import type { Inbox } from "@shared/types";
 
-interface Created { inbox: AgentInbox; ingest_key: string; agent_key: string }
+interface Created { inbox: Inbox; ingest_key: string; agent_key: string }
 
 export function NewInboxDialog({ open, onClose, onOpenInbox }: { open: boolean; onClose: () => void; onOpenInbox: (id: string) => void }) {
   return (
@@ -37,7 +37,7 @@ function Form({ onOpenInbox }: { onOpenInbox: (id: string) => void }) {
         </DialogHeader>
         <SecretLine label="Ingest key" value={created.ingest_key} />
         <SecretLine label="Agent key" value={created.agent_key} />
-        <Snippets inboxId={created.inbox.id} ingestKey={created.ingest_key} agentKey={created.agent_key} />
+        <Snippets inboxId={created.inbox.id} honeypot={created.inbox.honeypot_field} ingestKey={created.ingest_key} agentKey={created.agent_key} />
         <Button onClick={() => onOpenInbox(created.inbox.id)}>Open inbox</Button>
       </>
     );
@@ -51,8 +51,8 @@ function Form({ onOpenInbox }: { onOpenInbox: (id: string) => void }) {
       }}
     >
       <DialogHeader>
-        <DialogTitle>New agent inbox</DialogTitle>
-        <DialogDescription>A queue that scripts and forms post to, and that agents claim work from.</DialogDescription>
+        <DialogTitle>New inbox</DialogTitle>
+        <DialogDescription>Forms, scripts and webhooks post to it. You and your agents work through what arrives.</DialogDescription>
       </DialogHeader>
       <Field>
         <FieldLabel htmlFor="queue-name">Name</FieldLabel>

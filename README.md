@@ -2,77 +2,125 @@
 
 # MailLess
 
-**An inbox for your contact forms, webhooks and AI agents. No email account in the middle.**
-Anything that can POST to a URL lands in a mail-style inbox in your own Cloudflare account. Email copies are optional.
+**One inbox for your contact forms, webhooks, scripts and AI agents. No email account in the middle.**
+Anything that can POST to a URL lands in your own Cloudflare account. You read it in a dashboard, agents claim it over REST or MCP,
+and email or chat alerts are optional.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/ContactMeForReal)
 
-<img src="docs/mail-light.png" alt="The MailLess inbox" width="49%"> <img src="docs/mail-dark.png" alt="The MailLess inbox, dark mode" width="49%">
+<img src="docs/board-light.png" alt="A MailLess inbox as a board" width="49%"> <img src="docs/board-dark.png" alt="The same board in dark mode" width="49%">
 
 </div>
 
-## Why this exists
+## How it works
 
-A contact form needs somewhere for its messages to go. Usually that's your email, which means a mail provider, a verified sender
-domain and a pile of "someone filled in the form" mail mixed in with everything else.
+You make an **inbox** (*Support*, *Bug reports*, *Nightly jobs*…) and get two keys. There is only one kind of inbox: a form, a
+webhook and an agent all post to it the same way.
 
-MailLess skips that. You make an **inbox** (*Portfolio*, *Support*, *Bug reports*…), get a URL, and point your form at it.
-Messages are stored in a D1 database in **your own** Cloudflare account and read in a dashboard that looks and works like a mail
-client: folders, unread counts, search, a reading pane, stars, a spam folder, reply by email. There is no shared service and no
-third party.
-
-**Email is optional.** If you also want a copy in your real mailbox, turn on *Forward → Email* for an inbox and pick the addresses.
-Nothing else changes: the inbox stays the source of truth, and a failed email never loses a message.
-
-## Not just forms: webhooks and agents
-
-Every inbox is just a URL that accepts a POST. Make a **server** inbox, give its URL and secret key to an automation, a CI job, a cron script or an AI agent, and it gets its own inbox for reports and notifications.
-
-```bash
-curl -X POST https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID \
-  -H "Authorization: Bearer cmfr_…" -H "Content-Type: application/json" \
-  -d '{"title":"Nightly report","message":"All 42 checks passed.","results":{"passed":42,"failed":0}}'
-```
-
-- No fields are required for a server inbox. A `title` (or `subject`) becomes the subject, `message` / `body` / `text` / `report` / `summary` the text, and everything else is listed under it. Nested objects are kept as indented JSON.
-- Limits: 64 KiB per request, 50 top-level fields.
-- Bodies are shown as plain text, not rendered Markdown.
-- If agents need to **take work from** an inbox, not just report to it, use an [agent inbox](#agent-inboxes).
-
-### Senders that can't set an `Authorization` header
-
-Three ways in, for a server inbox (all under **Connect**):
-
-| Way | Use it for | Notes |
-| --- | --- | --- |
-| **Send key** in `Authorization: Bearer …` | Your own code, CI, agents | The default. |
-| **Signed webhooks** | GitHub, and anything following [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks) (Svix, Resend and others) | You choose the scheme on the inbox; the sender can't pick a weaker one. The secret is stored encrypted and shown once. A request carrying a signature is checked and **never** falls back to another credential if it fails. Signed bodies up to 512 KB are accepted. |
-| **URL key** (`…/v1/send/ID?key=cmfr_…`) | Services that can only call a URL | A separate kind of key: it can post but not read, doesn't work in a header, and can be revoked on its own. Web addresses end up in logs and provider dashboards, so use it only when nothing else works. |
-
-- **Failed signatures are kept.** The sender gets a `401`, and the attempt is stored in **Spam** as "Signature failed" with the reason (mismatch, malformed header, stale timestamp), so you can see why a webhook isn't arriving. What's kept is unverified and never emailed; at most 30 per inbox per hour are stored. Requests with no credentials at all, or a wrong API key, are refused without being stored.
-- **Agents:** a server inbox's **Agent prompt** tab is a ready-made brief for an AI agent, with the URL, key, fields, example and error handling filled in. Paste it into the agent's instructions and it sets up its own notifications.
-- **GitHub:** Settings → Webhooks → Payload URL = the inbox address, content type **application/json**, Secret = the one MailLess generated. GitHub's signature has no timestamp, so a captured request could be replayed.
-- **Standard Webhooks:** the sender sends `webhook-id`, `webhook-timestamp` and `webhook-signature` (`v1,<base64>`); requests older than 5 minutes are refused. Paste the `whsec_…` secret your provider gave you, or let MailLess generate one.
-- Stripe's own signature format isn't supported yet.
-
-## Agent inboxes
-
-A second kind of inbox, in its own sidebar section: a **queue** that forms, scripts and agents post to, and that agents **claim** work from. Each message moves through `unread` → `claimed` → `done` or `failed`, and carries a thread of replies. In the dashboard you see it as an **Inbox** list or as a four-column **Board** (drag a card, or use its menu).
-
-Create one with **+** next to *Agent inboxes*. You get two keys, shown once:
+Each message moves through `unread` → `claimed` → `done` or `failed` and carries a thread of replies. In the dashboard you see an
+inbox as a **list** or as a four-column **Board** (drag a card, or use its menu).
 
 | Key | Can | Where it may go |
 | --- | --- | --- |
 | **Ingest key** | Post messages, nothing else | `Authorization` header, or `?key=` in a URL or public HTML form |
 | **Agent key** | Post, read, claim, ack, reply | `Authorization` header only |
 
-*Settings → Connect* has ready snippets and replaces a leaked key.
+Keys are shown once and stored only as hashes. *Settings → Connect* has ready snippets and replaces a leaked key.
+
+## Sending to an inbox
+
+```bash
+curl -X POST https://YOUR-WORKER.workers.dev/api/inboxes/INBOX_ID/messages \
+  -H "Authorization: Bearer INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"title":"Nightly report","message":"All 42 checks passed."}'
+```
+
+A plain HTML form works too. The sender sees a "Thanks!" page, or your own with `_redirect`:
+
+```html
+<form action="https://YOUR-WORKER.workers.dev/api/inboxes/INBOX_ID/messages?key=INGEST_KEY" method="POST">
+  <input name="subject">
+  <input name="email" type="email">
+  <textarea name="message" required></textarea>
+  <input name="_gotcha" tabindex="-1" autocomplete="off" style="display:none"> <!-- spam trap -->
+  <input type="hidden" name="_redirect" value="https://your-site.com/thanks">
+  <button>Send</button>
+</form>
+```
+
+To use `fetch()` from your website, add the site under *Settings → Protection → Allowed websites*. `_redirect` also only works for
+listed websites.
+
+Responses: `201 {"ok":true,"id":"…"}` · `401` bad key · `403` website not allowed or Turnstile failed · `404` unknown inbox ·
+`413/415` too large or unknown type · `422` rejected by a filter (the message is safe to show a visitor) · `429` too many (+`Retry-After`).
+
+## Protecting a public form
+
+Under *Settings → Protection*. It all applies to the **ingest key** only; agents and MCP are not filtered. Rejected messages are
+**not stored**, so there is no spam folder to check.
+
+| Setting | Stops |
+| --- | --- |
+| **Allowed websites** (exact or `https://*.example.com`) | Other *websites* using your form. **Not** `curl`, which can fake `Origin`. |
+| **Spam trap field** (`_gotcha` unless you change it) | Simple form-filling bots, which get a fake success |
+| **Cloudflare Turnstile** (your secret) | Scripts that copied the address and key. Your page has to add the widget. |
+| **Messages per day** | A slow flood |
+| **Content filters** | Required or allowed fields, length, links, words, email domains, IP addresses, HTML tags |
+
+Always on: 20 posts a minute from one address, 60 a minute per key.
+
+## Alerts
+
+Under *Settings → Alerts*, for each new message:
+
+- **Chat and push:** Discord, Slack, Telegram or ntfy, up to 5 per inbox, each with an on/off switch, a **Test** button and
+  conditions ("only when `status` is `error`"). Only the services' own addresses are accepted, redirects are never followed, every
+  webhook address, token and topic is stored encrypted, and text from strangers can't ping `@everyone`. Topics on ntfy.sh are
+  public, so use the generated one.
+- **Email copy:** through **Cloudflare Email** or **Resend**, with the same kind of conditions and a **Send test** button. If the
+  message has an `email` field, replying goes to that person. Only the instance owner can set this up, because it sends through the
+  owner's account.
+
+An alert never affects the sender. A failing one is flagged on the inbox with the service's reason, and is not retried later.
+
+### Email setup
+
+#### With Cloudflare Email
+
+1. **Connect Cloudflare** (about a minute). Click **Create token on Cloudflare**; it opens the token page with the permissions filled in (see your domains, add and list verified addresses, set up domains for sending). The token box is already waiting when you come back (with the link again, in case you closed the tab). Paste the token and the check starts by itself, then you land back on the inbox. The token is stored encrypted in D1 with a random key that is also kept in D1: that keeps it out of the dashboard, logs and ordinary queries, but someone who can read your whole database can read the token, so give it only the permissions listed. A `CF_API_TOKEN` Worker secret also works and takes precedence.
+2. **From:** pick one of your Cloudflare domains and a sender name (`contact@example.com`). If the domain isn't onboarded for *Email Sending* yet, one button does it for you (the same as *Email Sending → Onboard Domain*). Cloudflare adds the DNS records itself, which can take a few minutes. A `workers.dev` address can't be a sender, and the domain must use Cloudflare DNS.
+3. **To:** pick from your verified addresses or add a new one. On Workers Free, a new address shows *Email needs to be verified*; press **Verify**, Cloudflare emails it a link, then **Check again**. On Workers Paid any address works and there is nothing to verify.
+
+#### With Resend
+
+1. **Connect Resend** (*Account settings → Resend*). Click **Create API key on Resend**, paste the key and it is checked by itself. Use *Full access* so MailLess can list your domains; a *Sending access* key also works, you just type the sender domain yourself. A `RESEND_API_KEY` Worker secret works too and takes precedence.
+2. **From:** pick a domain that is verified in your Resend account (domains that aren't are marked, with a link to verify them) and a sender name.
+3. **To:** any address. Resend doesn't need recipients verified one by one, so there is no verify step.
+
+#### Cloudflare plan
+
+**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the inbox's *Alerts* tab says what to fix.
+
+> Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid.
+
+An email never blocks a message: it goes out after the sender has had their answer.
+
+## Keeping and downloading messages
+
+- **Auto-delete:** done and failed messages are removed after a number of days, counted from when they were last changed. The default
+  is 90 (*Account settings → General*), and each inbox can set its own (*Settings → General*). 0 keeps them forever. **Unread and
+  claimed messages are never deleted.** The Worker cleans up by itself, at most every 12 h, piggybacking on traffic.
+- **Download** one inbox (*Settings → General*) or all of yours (*Account settings → General*) as CSV or JSON, replies included.
+  The CSV has one column per field, and cells starting with `=`, `+`, `-` or `@` get a leading `'` so a stranger's text can't run
+  as a formula. The file is built in your browser.
+
+## Agents
 
 ### REST
 
 ```bash
 BASE=https://YOUR-WORKER.workers.dev/api
-# send: application/json, application/x-www-form-urlencoded, text/markdown or text/plain
+# send: application/json, a form (urlencoded or multipart), text/markdown or text/plain
 curl -X POST $BASE/inboxes/INBOX_ID/messages -H "Authorization: Bearer INGEST_KEY" \
   -H "Content-Type: application/json" -H "X-Source: ci" -d '{"title":"Build failed","job":42}'
 # take the oldest available message (204 when there is none)
@@ -115,86 +163,13 @@ const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(`${heade
 
 One quick retry on a server error, no redirects, no queue of missed deliveries (poll or claim to catch up). The last result is shown in the settings. An agent that subscribes to replies should skip its own (`reply.sender_name`).
 
-## Kinds of inbox
-
-When you create an inbox you say what it is for. The kind starts you off with sensible settings and decides how messages look; you can change the kind later without touching any of your filters.
-
-| Kind | Starts with | The list shows |
-| --- | --- | --- |
-| **Website form** | Posts from the browser, `email` + `message` required, honeypot, Reply-To from `email` | The visitor (name, email) and a Reply button |
-| **Webhook or agent** | Secret keys, nothing required, no honeypot | The source (`source`, `service`, `app`…, else the inbox name) and a coloured badge from `status` / `level` / `severity` (error, warn, ok…) |
-| **General** | Your choice of browser or key posting, nothing required | Plain messages |
-
-## Chat and push destinations
-
-Under an inbox's **Forward** tab, **Chat and push** can send each new message to **Discord**, **Slack**, **Telegram** or **ntfy** (push to your phone), next to or instead of email. Up to 5 per inbox, each with its own on/off switch, a **Test** button and optional **conditions**.
-
-- **Conditions** ("send only when `status` is `error`") are a short list of checks on a message's fields; all must hold, capitals don't matter. The same conditions are available for email copies. Leave them empty to send everything.
-- **Safety:** only the services' own addresses are accepted (a Discord webhook must really be on discord.com, and so on), requests never follow redirects, and every webhook address, bot token and topic is stored encrypted and never shown again. Text from strangers can't ping `@everyone` or format your chat.
-- **What's sent:** the headline (`title`), the text (`message`) and the other fields, with a colour or priority from `status` / `level` / `severity`. Spam, filtered messages and failed signatures are never sent.
-- A failing destination never affects the sender or your email copy. It shows as failing on the destination and in the inbox header, with the service's reason. There is no automatic retry beyond one quick second attempt, and destinations are not notified of old messages.
-- **ntfy:** topics on ntfy.sh are public, so use the generated long random one.
-
-## Reading and exporting
-
-- **Select messages** in the list (hover the avatar for a checkbox) to mark them read or unread, or delete them in bulk.
-- **Export** to CSV or JSON from an inbox's **Settings** tab, or everything from **Account settings → General**. The CSV has one column per field ever posted, opens in a spreadsheet, and cells that start with `=`, `+`, `-` or `@` get a leading `'` so a stranger's text can't run as a formula. The file contains no keys, tokens, secrets or posting addresses. It is built in your browser, so a large export costs the Worker almost nothing.
-- **Read over REST.** Create a **read key** on an inbox (its **Connect** tab) and a script or agent can use the inbox as a queue:
-
-  ```bash
-  curl 'https://YOUR-WORKER.workers.dev/v1/inbox/INBOX_ID/messages?unread=1&limit=50' -H "Authorization: Bearer cmfr_…"
-  curl -X PATCH 'https://YOUR-WORKER.workers.dev/v1/inbox/INBOX_ID/messages/MESSAGE_ID' \
-    -H "Authorization: Bearer cmfr_…" -H "Content-Type: application/json" -d '{"read":true}'
-  ```
-
-  Keys have a scope: a **send** key posts, a **read** key reads, and neither does the other's job. Read keys are for servers (no CORS) and expose senders' contact details, so keep them private.
-
-## What you get
-
-- **Inboxes**: one per form or app, each with its own address (`POST /v1/send/:id`), keys, allowed websites, limits and filters.
-- **A mail client for them**: all-inboxes view, per-inbox view, unread / starred / spam, search, mark all read, reply, delete. Works on a phone.
-- **No Cloudflare token needed to start.** Deploy, create your account, create an inbox, paste the snippet. That's it.
-- **Optional forwarding** under each inbox's **Forward** tab. Today that is email, sent with either **Cloudflare Email** or **Resend** (see below). Other destinations can sit next to it later.
-- **Ingest API**: JSON, `application/x-www-form-urlencoded` or `multipart/form-data` (a plain HTML `<form>` works).
-- **Spam protection**: honeypot, Turnstile, origin allow-list, rate limits, daily cap and content filters. Blocked messages go to **Spam**, not to you.
-- **Insights**: volume over time, what was blocked, how email copies went, top websites and countries.
-- Light and dark mode.
-
 ## Deploy
 
 1. Click **Deploy to Cloudflare** above. The form lets you name the Worker and D1 database. There are no secrets to enter.
-
-   Everything else is set up from the dashboard (your account on first launch, retention under *Settings*) or, for Zero Trust, as Worker variables afterwards: see [Zero Trust](#gate-the-dashboard-with-zero-trust).
-   The D1 database is created during the deploy, and the Worker creates its own tables on the first request (no migration step to run). Old messages are purged by the Worker itself (at most every 12 h, piggybacking on traffic): no cron needed.
-2. Open your Worker URL.
-
-   **Create your account.** The first screen asks for your email and a password (at least 12 characters). Do it right after deploying: until the account exists, whoever opens the page first can claim it. An unclaimed dashboard can't do anything harmful, but you'd be locked out of your own instance. The password is stored as a salted hash in your D1 database, and you can change it under *Account settings → Dashboard access*.
-
-   **Create your first inbox.** Name it and enter your website. You get a snippet to paste into your site straight away, and you're live. The last screen asks if you'd also like email copies: *Open inbox* skips it, *Yes, set up email* takes you to the inbox's Email tab.
-
-### Forward by email (optional)
-
-Turn it on per inbox, under *Inbox settings → Forward → Email*. Choose who sends: **Cloudflare Email** or **Resend**. The **From** part (domain and sender name) is the same for both; only the **To** part depends on the provider. A provider that isn't connected shows **Configure Cloudflare** / **Configure Resend**, which takes you to *Account settings* and brings you straight back when you're done.
-
-#### With Cloudflare Email
-
-1. **Connect Cloudflare** (about a minute). Click **Create token on Cloudflare**; it opens the token page with the permissions filled in (see your domains, add and list verified addresses, set up domains for sending). The token box is already waiting when you come back (with the link again, in case you closed the tab). Paste the token and the check starts by itself, then you land back on the inbox. The token is stored encrypted in D1 with a random key that is also kept in D1: that keeps it out of the dashboard, logs and ordinary queries, but someone who can read your whole database can read the token, so give it only the permissions listed. A `CF_API_TOKEN` Worker secret also works and takes precedence.
-2. **From:** pick one of your Cloudflare domains and a sender name (`contact@example.com`). If the domain isn't onboarded for *Email Sending* yet, one button does it for you (the same as *Email Sending → Onboard Domain*). Cloudflare adds the DNS records itself, which can take a few minutes. A `workers.dev` address can't be a sender, and the domain must use Cloudflare DNS.
-3. **To:** pick from your verified addresses or add a new one. On Workers Free, a new address shows *Email needs to be verified*; press **Verify**, Cloudflare emails it a link, then **Check again**. On Workers Paid any address works and there is nothing to verify.
-
-#### With Resend
-
-1. **Connect Resend** (*Account settings → Resend*). Click **Create API key on Resend**, paste the key and it is checked by itself. Use *Full access* so MailLess can list your domains; a *Sending access* key also works, you just type the sender domain yourself. A `RESEND_API_KEY` Worker secret works too and takes precedence.
-2. **From:** pick a domain that is verified in your Resend account (domains that aren't are marked, with a link to verify them) and a sender name.
-3. **To:** any address. Resend doesn't need recipients verified one by one, so there is no verify step.
-
-#### Cloudflare plan
-
-**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the message shows what to fix and you can retry from the message.
-
-> Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid.
-
-A forward never blocks a message. The visitor is told "sent" once the message is in the inbox; the email goes out afterwards, and if it fails the message shows a *copy failed* note with the reason and a **Try again** button.
+   The database is created during the deploy and the Worker creates its own tables on the first request.
+2. Open your Worker URL and **create your account** (email and a password of at least 12 characters). Do it right away: until the
+   account exists, whoever opens the page first can claim it.
+3. Create an inbox, copy the keys, paste a snippet. No Cloudflare token is needed unless you want email copies.
 
 **Your own domain.** After deploying, add a custom domain to the Worker in the Cloudflare dashboard (Workers → your Worker → Settings → Domains & Routes). Snippets switch to the new address automatically. You can also try putting it in the deploy command field when deploying: `npm run deploy -- --domain forms.example.com` (needs a domain in your Cloudflare account; not verified against the deploy form).
 
@@ -217,28 +192,21 @@ Then open the Worker URL and create your account. Tables are created and upgrade
 | --- | --- | --- |
 | Accounts | One: yours | An owner, plus the people they invite |
 | Sign-up | Closes once your account exists | Invite link only |
-| Form and webhook inboxes, instance settings | You | The owner only |
-| Agent inboxes and MCP keys | You | Each account has its own and can't see anyone else's |
+| Inboxes and MCP keys | Yours | Each account has its own and can't see anyone else's |
+| Instance settings and email copies | You | The owner only |
 | Cloudflare Access | Supported | Ignored (accounts are the gate) |
 
-**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Dashboard access*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email, so you pass the link on yourself.
+**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Dashboard access*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email for this, so you pass the link on yourself.
 
 Set `ADMIN_EMAIL` (either mode) and only that address can create the first account.
 
 This is deliberately basic: there is no email verification, no password reset by email, no way to remove an account from the dashboard, and no per-account quota. Invite people you trust.
 
-## Upgrading from ContactMeForReal
-
-Run `npm run update` as below. Your database upgrades itself on the first request, and nothing is lost:
-
-- Every form becomes an inbox, with its stored messages (all marked as read).
-- Every form that emailed a verified receiver keeps emailing it: that address becomes the inbox's email copy, with the same sender. Switch it off per inbox whenever you like.
-- The public address (`/v1/send/:id`), API keys (`cmfr_…`) and responses are unchanged, so forms already on your sites keep working. Subjects that use `{{mapping}}` still work (`{{inbox}}` is the new name).
-- Old "failed" deliveries show up as received messages with a *copy failed* note.
-
 ## Updating
 
-The Deploy button copies this project into **your own GitHub account** as a new repository. That copy has no link back to this one, so it doesn't update itself. To get the latest version, run one command in your copy. Your inboxes, messages and settings live in your database and are not touched.
+> **Coming from a version with separate form and webhook inboxes (including ContactMeForReal)?** Updating **deletes those inboxes, their messages, keys and destinations**, and their `/v1/send/…` addresses stop working. Export anything you want to keep first.
+
+The Deploy button copies this project into **your own GitHub account** as a new repository. That copy has no link back to this one, so it doesn't update itself. To get the latest version, run one command in your copy. Apart from that case, your inboxes, messages and settings live in your database and are not touched.
 
 ```
 git clone https://github.com/<you>/<your-copy>      # once
@@ -261,69 +229,22 @@ Pushing rebuilds your Worker, usually within a minute.
 - **What it never touches:** `.github/`, `.dev.vars`, `node_modules`, and your Worker name and database in `wrangler.jsonc`.
 - **Needs** git and Node 20 or newer, the same as local development.
 
-## Sending to an inbox
+## Security
 
-An inbox is either **browser** (a public form on your website) or **server** (your backend). Pick per inbox. Each inbox has a random address, `POST /v1/send/<inbox id>`, shown in its *Connect* tab with a ready-made snippet.
+Public form addresses can't be made secret: anything in a browser can be copied. That is why the ingest key can only post.
 
-### Server mode: API key
-
-Keys are generated by the dashboard, shown once, and stored only as SHA-256 hashes. Rotate by creating a new key before revoking the old one.
-
-```bash
-curl -X POST https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID \
-  -H "Authorization: Bearer cmfr_…" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Ada","email":"ada@example.com","message":"Hello!"}'
-```
-
-### Browser mode: static sites
-
-```html
-<form action="https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID" method="POST">
-  <input name="name" required>
-  <input name="email" type="email" required>
-  <textarea name="message" required></textarea>
-  <input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px"> <!-- honeypot -->
-  <input type="hidden" name="_redirect" value="https://your-site.com/thanks">
-  <button>Send</button>
-</form>
-```
-
-…or `fetch()` with JSON from your own JS. `_redirect` only works for URLs on an allowed origin.
-
-### Responses
-
-`200 {"ok":true,"id":"…"}` (the message is in the inbox) · `401` bad key · `403` origin/paused/Turnstile · `404` unknown inbox · `413/415` bad payload ·
-`422 {"error":{"code","message"}}` filter rejected (validation messages are safe to show users) · `429` rate/daily limit (+`Retry-After`).
-A failed email copy is **not** an error here: the message is stored and you see it in the dashboard.
-
-In the dashboard, the visitor's `name` field becomes the sender, their email (the *Visitor email field*, `email` by default) becomes the reply address, and a field called `message` (or `body`, `comments`…) is shown as the text, with every other field listed under it.
-
-## Security model
-
-Public form endpoints can't be made "secret" — anything in a browser can be copied. So the layers are honest about what they stop:
-
-| Layer | Stops | Mode |
-| --- | --- | --- |
-| **API key** (hashed, per inbox, revocable) | Anyone without your backend's secret | server |
-| **Origin allow-list + CORS** (exact or `https://*.example.com`, never `*`) | Other *websites* and browsers embedding your endpoint. **Not** `curl`, which can fake `Origin`. | browser |
-| **Honeypot field** | Naive form-filling bots (they get a fake success; it's stored, never emailed) | browser |
-| **Cloudflare Turnstile** (per-inbox secret) | Scripts that copied the endpoint from dev tools — the only control that does | browser |
-| **Rate limits** — per visitor/key + daily cap | Floods | both |
-| **Filters** — required/allowed fields, max length, max links, keywords, email-domain and IP blocklists | Spam content | both |
-| **Sanitisation** | Header injection (CR/LF stripped from subject/names), HTML injection (every value escaped in forwarded email, rendered as plain text in the dashboard), prototype pollution, oversized bodies (64 KiB / 50 fields), bidi/control characters | both |
-| **Forwarded copies: From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
-| **Verified recipients (Workers Free)** | Forwarding copies to an address you don't control: Cloudflare only sends to addresses whose owner clicked its verification link | both |
-
-Dashboard: salted PBKDF2 password hashes in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` sessions bound to the account's hash (changing a password signs that account out elsewhere), a first-account-wins setup (an unclaimed instance has no token and can't act on anything), hashed single-use invites, sign-in throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes). Form and webhook messages are only ever shown as plain text. In agent inboxes, Markdown is formatted without ever producing HTML: only `http(s)` links, and images become links, so opening a message fetches nothing.
+- Keys and invites are stored as hashes; webhook secrets, alert credentials, Turnstile secrets and provider tokens are encrypted.
+- Accounts: salted PBKDF2 password hashes, HMAC-signed `HttpOnly; Secure; SameSite=Strict` sessions bound to the password hash,
+  sign-in throttling, same-origin check on dashboard writes, strict CSP. Visitor IP addresses are only stored as a salted HMAC.
+- Messages are never turned into HTML: Markdown is formatted without it, only `http(s)` links are clickable, and images become
+  links, so opening a message fetches nothing. Email copies escape every value.
+- CORS is only sent on the post address, and only to websites you listed.
 
 ### Gate the dashboard with Zero Trust
 
 1. Zero Trust → Access → Applications → **Self-hosted**, add your Worker's hostname with an *Allow* policy for you. Copy the **AUD tag**.
-2. Add a second application for `YOUR-WORKER.workers.dev/v1` with a **Bypass** policy, so your forms keep working.
+2. Forms, webhooks and agents need to get past Access: add **Bypass** applications for `/api/inboxes`, `/api/messages` and `/mcp`. Those paths check their own keys, and the dashboard's requests to them are verified with your Access cookie. (This combination has not been tried against a live Access setup.)
 3. In the Worker's *Settings → Variables and Secrets*, add the variables `ACCESS_TEAM_DOMAIN` (e.g. `acme.cloudflareaccess.com`) and `ACCESS_AUD`. They survive redeploys (`keep_vars`).
-
-If you use [agent inboxes](#agent-inboxes), agents also need to get past Access: add **Bypass** applications for `/api/inboxes`, `/api/messages` and `/mcp`. Those paths check their own keys, and the dashboard's requests to them are verified with your Access cookie. (This combination has not been tried against a live Access setup.)
 
 When both are set the Worker verifies the Access JWT's signature, issuer, audience and expiry on every admin request, and password login is disabled.
 
@@ -337,7 +258,7 @@ npx wrangler d1 execute DB --remote --command "UPDATE users SET password_hash = 
 
 Run it from your project folder (it uses the database in `wrangler.jsonc`), and create the account again right away. Inboxes, messages and your Cloudflare connection are kept, and the owner's sessions are signed out.
 
-In cloud mode, an invited person who forgot their password has no reset yet. Removing their account (`DELETE FROM users WHERE email = '...'`) and inviting them again works, but **it also deletes their agent inboxes and messages**.
+In cloud mode, an invited person who forgot their password has no reset yet. Removing their account (`DELETE FROM users WHERE email = '...'`) and inviting them again works, but **it also deletes their inboxes and messages**.
 
 ## Local development
 
@@ -351,22 +272,23 @@ npm run e2e                       # browser tests against a throwaway local Work
 
 Open <http://localhost:5173>. The first screen asks you to create your account, and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
 
-Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each forwarded message in the terminal and writes it to `.wrangler/tmp/email`. Inboxes themselves work fully offline. Pasting a real Cloudflare token on the Connect page works locally too: domains and verified addresses come from your real account.
+Locally, `send_email` is simulated: nothing is delivered. Wrangler prints each email in the terminal and writes it to `.wrangler/tmp/email`. Inboxes themselves work fully offline. Pasting a real Cloudflare token in Account settings works locally too: domains and verified addresses come from your real account.
 
 ## Layout
 
 ```
-worker/      Hono Worker: ingest, admin API, auth, filters, optional forwarding, self-migrating schema
-src/         React mail client (Vite, Tailwind v4, shadcn/ui, Recharts, TanStack Query)
+worker/      Hono Worker: ingest, queue, MCP, auth, alerts, form protection, self-migrating schema
+src/         React dashboard (Vite, Tailwind v4, shadcn/ui, TanStack Query)
 shared/      Types shared by both
-migrations/  D1 schema v1 (later versions are in worker/schema.ts: they have to inspect the tables first)
+test/, e2e/  Unit tests (real SQLite) and browser tests
 ```
 
 ## Limits worth knowing
 
-- Cloudflare's per-zone burst limits still apply to forwarded email.
-- The Workers Free plan allows 10 ms CPU/request; the code avoids heavy hashing for that reason (hence the modest PBKDF2 cost on the password hash, 20,000 iterations).
-- Attachments/file uploads are intentionally ignored.
-- Agent inboxes: 64 KiB per message, 60 posts a minute per key, 60 replies a minute per inbox (agents and people counted apart), lists show the newest 100 per status, counts stop at 999+, and the dashboard refreshes every 20-30 s (or press Refresh). Their messages are **not** removed by the retention setting; delete the inbox to clear them. No real-time stream: claim on a schedule or use a webhook.
+- 64 KiB per message. Attachments and file uploads are ignored.
+- 60 posts a minute per key (20 from one address on the ingest key), 60 replies a minute per inbox (agents and people counted apart).
+- Lists show the newest 100 per status, counts stop at 999+, and the dashboard refreshes every 20–30 s (or press Refresh).
+- No search, and no real-time stream: claim on a schedule or use a webhook.
+- The Workers Free plan allows 10 ms CPU per request; the password hash cost is modest (20,000 PBKDF2 iterations) for that reason.
 
 MIT licensed.

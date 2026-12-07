@@ -8,20 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Board } from "@/components/agents/board";
-import { MessageDrawer } from "@/components/agents/message-drawer";
-import { NewInboxDialog } from "@/components/agents/new-inbox-dialog";
-import { SettingsDialog } from "@/components/agents/settings-dialog";
+import { Board } from "@/components/inbox/board";
+import { MessageDrawer } from "@/components/inbox/message-drawer";
+import { NewInboxDialog } from "@/components/inbox/new-inbox-dialog";
+import { SETTINGS_TABS, SettingsDialog, type SettingsTab } from "@/components/inbox/settings-dialog";
 import { request, timeAgo, useApiMutation } from "@/lib/api";
 import { previewOf, reconcile } from "@/lib/message-queue";
 import { cn } from "@/lib/utils";
 import { countLabel, leaseLabel, PAGE_SIZE, QUEUE_KEYS, queueMessagesQuery, STATUS_ORDER, useNow, useQueue, useQueues, type QueueListItem } from "@/lib/queue";
-import type { AgentMessage, QueueStatus } from "@shared/types";
+import type { Message, QueueStatus } from "@shared/types";
 
-const VIEW_KEY = "cmfr-agent-view";
+const VIEW_KEY = "cmfr-view";
 const TAB_LABEL: Record<QueueStatus, string> = { unread: "Unread", claimed: "Claimed", failed: "Failed", done: "Done" };
 
-export default function AgentsPage() {
+export default function InboxesPage() {
   const { inboxId } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -36,19 +36,19 @@ export default function AgentsPage() {
     }, { replace: true });
 
   const first = queues.data?.inboxes[0];
-  if (!inboxId && !creating && first) return <Navigate to={`/agents/${first.id}`} replace />;
+  if (!inboxId && !creating && first) return <Navigate to={`/inboxes/${first.id}`} replace />;
 
   return (
     <>
       {inboxId ? <Queue key={inboxId} id={inboxId} params={params} set={set} /> : queues.isLoading ? <Skeleton className="m-4 h-40" /> : (
         <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
           <InboxIcon className="size-10 text-muted-foreground/50" />
-          <h1 className="text-lg font-medium">No agent inboxes yet</h1>
-          <p className="max-w-sm text-sm text-muted-foreground">Post tasks, reports or form submissions to an inbox. Agents claim them over REST or MCP, and you follow along as a list or a board.</p>
-          <Button onClick={() => set({ new: "1" })}>New agent inbox</Button>
+          <h1 className="text-lg font-medium">No inboxes yet</h1>
+          <p className="max-w-sm text-sm text-muted-foreground">Send form submissions, webhooks, reports or tasks to an inbox. Read them here, get alerts, and let agents claim them over REST or MCP.</p>
+          <Button onClick={() => set({ new: "1" })}>New inbox</Button>
         </div>
       )}
-      <NewInboxDialog open={creating} onClose={() => set({ new: null })} onOpenInbox={(id) => navigate(`/agents/${id}`, { replace: true })} />
+      <NewInboxDialog open={creating} onClose={() => set({ new: null })} onOpenInbox={(id) => navigate(`/inboxes/${id}`, { replace: true })} />
     </>
   );
 }
@@ -58,7 +58,8 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   const qc = useQueryClient();
   const queue = useQueue(id);
   const fetching = useIsFetching({ queryKey: ["queue-messages", id] }) > 0;
-  const [settings, setSettings] = useState(false);
+  const settings = SETTINGS_TABS.find(([t]) => t === params.get("settings"))?.[0] ?? null;
+  const openSettings = (t: SettingsTab | null) => set({ settings: t, ...(t ? {} : { provider: null }) });
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem(VIEW_KEY) === "board" ? "board" : "list"));
   useEffect(() => localStorage.setItem(VIEW_KEY, view), [view]);
   // Switching view brings columns on screen that may have been fetched a while apart: get them all again.
@@ -66,14 +67,14 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   const status = STATUS_ORDER.find((s) => s === params.get("status")) ?? "unread";
   // The list shows one status; the board needs all four.
   const results = useQueries({ queries: STATUS_ORDER.map((s) => ({ ...queueMessagesQuery(id, s), enabled: view === "board" || s === status })) });
-  const loaded = Object.fromEntries(STATUS_ORDER.flatMap((s, i) => (results[i].data ? [[s, results[i].data.messages]] : []))) as Partial<Record<QueueStatus, AgentMessage[]>>;
+  const loaded = Object.fromEntries(STATUS_ORDER.flatMap((s, i) => (results[i].data ? [[s, results[i].data.messages]] : []))) as Partial<Record<QueueStatus, Message[]>>;
   const move = useApiMutation((v: { id: string; status: QueueStatus }) => request(`/api/messages/${v.id}`, { method: "PATCH", body: { status: v.status } }), QUEUE_KEYS);
 
-  // Leaving a deleted inbox: drop it from the cached list first, or /agents would send us straight back to it.
+  // Leaving a deleted inbox: drop it from the cached list first, or /inboxes would send us straight back to it.
   const leave = useCallback(() => {
     qc.setQueryData<{ inboxes: QueueListItem[] }>(["queues"], (d) => d && { inboxes: d.inboxes.filter((i) => i.id !== id) });
     void qc.invalidateQueries({ queryKey: ["queues"] });
-    navigate("/agents", { replace: true });
+    navigate("/inboxes", { replace: true });
   }, [id, navigate, qc]);
   // Deleted elsewhere, or a bad link.
   // The sidebar's badges are polled less often than this page: refresh them when the unread count here changes.
@@ -83,7 +84,8 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   useEffect(() => { if (gone) leave(); }, [gone, leave]);
 
   if (!queue.data) return queue.error ? <p className="p-6 text-sm text-destructive">{(queue.error as Error).message}</p> : <Skeleton className="m-4 h-40" />;
-  const { inbox } = queue.data;
+  const { inbox, destinations, default_retention_days } = queue.data;
+  const alertsFailing = (inbox.email_enabled && inbox.email_last_status === "failed") || destinations.some((d) => d.enabled && d.last_status === "failed");
   const { columns, counts } = reconcile(loaded, queue.data.counts, PAGE_SIZE);
   const current = results[STATUS_ORDER.indexOf(status)];
 
@@ -94,7 +96,8 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
           <h1 className="truncate text-base font-semibold">{inbox.name}</h1>
           <p className="truncate text-xs text-muted-foreground">{inbox.description ?? inbox.slug}</p>
         </div>
-        {inbox.forward_last_status === "failed" && <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setSettings(true)}>Webhook is failing</Button>}
+        {alertsFailing && <Button variant="ghost" size="sm" className="text-destructive" onClick={() => openSettings("alerts")}>Alerts are failing</Button>}
+        {inbox.forward_last_status === "failed" && <Button variant="ghost" size="sm" className="text-destructive" onClick={() => openSettings("webhook")}>Webhook is failing</Button>}
         <Button variant="ghost" size="icon-sm" aria-label="Refresh" title="Refresh" onClick={() => QUEUE_KEYS.forEach((k) => void qc.invalidateQueries({ queryKey: k }))}>
           <RefreshCw className={cn(fetching && "animate-spin")} />
         </Button>
@@ -102,7 +105,7 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
           <ToggleGroupItem value="list"><List />Inbox</ToggleGroupItem>
           <ToggleGroupItem value="board"><Kanban />Board</ToggleGroupItem>
         </ToggleGroup>
-        <Button variant="outline" size="sm" onClick={() => setSettings(true)}><SlidersHorizontal />Settings</Button>
+        <Button variant="outline" size="sm" onClick={() => openSettings("connect")}><SlidersHorizontal />Settings</Button>
       </div>
 
       {view === "board" ? (
@@ -116,17 +119,17 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
               {STATUS_ORDER.map((s) => <TabsTrigger key={s} value={s}>{TAB_LABEL[s]} <span className="text-muted-foreground tabular-nums">{countLabel(counts[s])}</span></TabsTrigger>)}
             </TabsList>
           </Tabs>
-          <MessageList messages={columns[status]} loading={current.isLoading} status={status} total={counts[status]} onOpen={(m) => set({ m })} onSettings={() => setSettings(true)} />
+          <MessageList messages={columns[status]} loading={current.isLoading} status={status} total={counts[status]} onOpen={(m) => set({ m })} onSettings={() => openSettings("connect")} />
         </>
       )}
 
       <MessageDrawer id={params.get("m")} onClose={() => set({ m: null })} />
-      <SettingsDialog inbox={inbox} open={settings} onClose={() => setSettings(false)} onDeleted={() => { setSettings(false); leave(); }} />
+      <SettingsDialog inbox={inbox} destinations={destinations} defaultRetention={default_retention_days} tab={settings} onTab={openSettings} onDeleted={leave} />
     </div>
   );
 }
 
-function MessageList({ messages, loading, status, total, onOpen, onSettings }: { messages: AgentMessage[]; loading: boolean; status: QueueStatus; total: number; onOpen: (id: string) => void; onSettings: () => void }) {
+function MessageList({ messages, loading, status, total, onOpen, onSettings }: { messages: Message[]; loading: boolean; status: QueueStatus; total: number; onOpen: (id: string) => void; onSettings: () => void }) {
   const now = useNow();
   if (loading) return <Skeleton className="m-3 h-24" />;
   if (messages.length === 0) {

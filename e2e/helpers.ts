@@ -15,6 +15,7 @@ export function watch(page: Page) {
 export const EMAIL = "owner@example.com";
 export const PASSWORD = "e2e local password";
 export const CLOUD_URL = "http://localhost:8797";
+export const SINK = "http://127.0.0.1:8798";
 
 /** Signs the context in as the owner, creating that account first if nobody has. */
 export async function signIn(request: APIRequestContext) {
@@ -32,6 +33,9 @@ export async function makeInbox(request: APIRequestContext, name: string): Promi
   const body = await res.json();
   return { id: body.inbox.id, slug: body.inbox.slug, ingest: body.ingest_key, agent: body.agent_key };
 }
+
+export interface Hit { url: string; headers: Record<string, string>; body: string }
+export const sinkHits = async (request: APIRequestContext) => (await (await request.get(`${SINK}/_requests`)).json()) as Hit[];
 
 export const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 

@@ -13,7 +13,8 @@ test("self-hosted: create the one account, sign out, sign in, and nobody else ca
   await page.getByLabel("Confirm password").fill(PASSWORD);
   await shot(page, "20-selfhost-setup");
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/inboxes\/new/);
+  await expect(page).toHaveURL(/\/inboxes$/);
+  await expect(page.getByRole("heading", { name: "No inboxes yet" })).toBeVisible();
 
   const problems = watch(page);
   await page.goto("/settings?tab=access");
@@ -35,7 +36,7 @@ test("self-hosted: create the one account, sign out, sign in, and nobody else ca
   await shot(page, "21-login");
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/inboxes\/new/); // signed in, with no form inbox yet
+  await expect(page).toHaveURL(/\/inboxes$/);
   await page.goto("/settings");
   await expect(page.getByText(EMAIL)).toBeVisible();
 });

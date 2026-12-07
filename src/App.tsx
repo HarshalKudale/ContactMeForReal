@@ -1,29 +1,15 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { useInboxes, useSession } from "@/lib/api";
+import { useSession } from "@/lib/api";
 import { AppShell } from "@/components/app-shell";
 import Login from "@/pages/login";
 import Setup from "@/pages/setup";
 import Signup, { SignedInAlready } from "@/pages/signup";
-import MailPage from "@/pages/mail";
-import InboxWizard from "@/pages/inbox-wizard";
-import InboxSettings from "@/pages/inbox-settings";
-import Insights from "@/pages/insights";
 import SettingsPage from "@/pages/settings";
-import AgentsPage from "@/pages/agents";
+import InboxesPage from "@/pages/inboxes";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
-}
-
-/** First run: go straight to creating an inbox. Nothing else is needed (Cloudflare and email copies are optional extras). */
-function FirstRunGate({ children }: { children: React.ReactNode }) {
-  const { data, isLoading, isFetching } = useInboxes();
-  const { pathname } = useLocation();
-  // An empty list that is still being refreshed may just be a cached copy from before the first inbox was made.
-  if (isLoading || (isFetching && data?.inboxes.length === 0)) return <Splash />;
-  if (data && data.inboxes.length === 0 && pathname === "/mail") return <Navigate to="/inboxes/new?first=1" replace />;
-  return <>{children}</>;
 }
 
 export default function App() {
@@ -42,37 +28,15 @@ export default function App() {
       </Routes>
     );
   }
-  // The form and webhook inboxes, and everything about the instance, are the owner's. Others get agent inboxes.
-  const home = session.owner ? "/mail" : "/agents";
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/" replace />} />
       {cloud && <Route path="/signup" element={<SignedInAlready email={session.email} />} />}
-      {session.owner && (
-        <>
-          {/* Old links: Cloudflare setup now lives in Account settings. */}
-          <Route path="/connect" element={<Navigate to="/settings?tab=cloudflare" replace />} />
-          <Route path="/forwarding" element={<Navigate to="/settings?tab=cloudflare" replace />} />
-          {/* Full-screen onboarding pages: no mail chrome. */}
-          <Route path="/inboxes/new" element={<InboxWizard />} />
-        </>
-      )}
       <Route element={<AppShell />}>
-        <Route path="/" element={<Navigate to={home} replace />} />
-        {session.owner && (
-          <>
-            <Route path="/mail" element={<FirstRunGate><MailPage /></FirstRunGate>} />
-            <Route path="/mail/starred" element={<MailPage />} />
-            <Route path="/mail/spam" element={<MailPage />} />
-            <Route path="/mail/inbox/:inboxId" element={<MailPage />} />
-            <Route path="/inboxes/:id" element={<InboxSettings />} />
-            <Route path="/insights" element={<Insights />} />
-          </>
-        )}
-        <Route path="/agents" element={<AgentsPage />} />
-        <Route path="/agents/:inboxId" element={<AgentsPage />} />
+        <Route path="/inboxes" element={<InboxesPage />} />
+        <Route path="/inboxes/:inboxId" element={<InboxesPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/inboxes" replace />} />
       </Route>
     </Routes>
   );

@@ -30,7 +30,7 @@ export async function emailMessage(
     console.error("email alert failed", inbox.id, error.code, error.message, ERROR_HINTS[error.code] ?? "");
   }
   await env.DB.prepare("UPDATE inboxes SET email_last_status = ?, email_last_error = ?, email_last_at = ? WHERE id = ?")
-    .bind(error ? "failed" : "ok", error ? error.message.slice(0, 300) : null, Date.now(), inbox.id)
+    .bind(error ? "failed" : "ok", error ? [error.message.slice(0, 300), ERROR_HINTS[error.code]].filter(Boolean).join(" ") : null, Date.now(), inbox.id)
     .run()
     .catch((e) => console.error("couldn't record an email result", e));
   return error;

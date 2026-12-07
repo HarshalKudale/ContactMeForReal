@@ -1,4 +1,4 @@
-import type { AgentMessage, QueueStatus } from "@shared/types";
+import type { Message, QueueStatus } from "@shared/types";
 
 /**
  * The board's columns are fetched separately, so just after a message moves it can be in two of them (or a count can lag
@@ -6,18 +6,18 @@ import type { AgentMessage, QueueStatus } from "@shared/types";
  * counted from its cards.
  */
 export function reconcile(
-  loaded: Partial<Record<QueueStatus, AgentMessage[]>>,
+  loaded: Partial<Record<QueueStatus, Message[]>>,
   serverCounts: Record<QueueStatus, number>,
   pageSize: number,
-): { columns: Record<QueueStatus, AgentMessage[]>; counts: Record<QueueStatus, number> } {
-  const newest = new Map<string, AgentMessage>();
+): { columns: Record<QueueStatus, Message[]>; counts: Record<QueueStatus, number> } {
+  const newest = new Map<string, Message>();
   for (const list of Object.values(loaded)) {
     for (const m of list) {
       const seen = newest.get(m.id);
       if (!seen || m.updated_at >= seen.updated_at) newest.set(m.id, m);
     }
   }
-  const columns: Record<QueueStatus, AgentMessage[]> = { unread: [], claimed: [], failed: [], done: [] };
+  const columns: Record<QueueStatus, Message[]> = { unread: [], claimed: [], failed: [], done: [] };
   const counts = { ...serverCounts };
   for (const status of Object.keys(columns) as QueueStatus[]) {
     const list = loaded[status];
@@ -29,7 +29,7 @@ export function reconcile(
 }
 
 /** One readable line for the list: values for JSON and forms, prose without Markdown marks otherwise. */
-export function previewOf(m: Pick<AgentMessage, "content_type" | "payload" | "title">): string {
+export function previewOf(m: Pick<Message, "content_type" | "payload" | "title">): string {
   let text = m.payload;
   if (m.content_type === "json" || m.content_type === "form") {
     try {

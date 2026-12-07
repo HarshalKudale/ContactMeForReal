@@ -1,6 +1,6 @@
 import { CopyButton } from "@/components/copy-button";
-import { Markdown } from "@/components/agents/markdown";
-import type { AgentMessage } from "@shared/types";
+import { Markdown } from "@/components/inbox/markdown";
+import type { Message } from "@shared/types";
 
 type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 
@@ -39,7 +39,7 @@ function Node({ name, value, depth }: { name: string | null; value: Json; depth:
 }
 
 /** Flat JSON and forms as a table, nested JSON as a tree, Markdown formatted, text as written. */
-export function PayloadView({ message }: { message: AgentMessage }) {
+export function PayloadView({ message }: { message: Message }) {
   const { content_type: type, payload } = message;
   let body: React.ReactNode;
   if (type === "markdown") body = <Markdown source={payload} />;
