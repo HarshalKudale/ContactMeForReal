@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
 import { admin } from "./routes/admin";
+import { authRoutes, inboxRoutes, messageRoutes } from "./routes/agent-inbox";
 import { ingest } from "./routes/ingest";
 import { readApi } from "./routes/read";
 import { retentionPurge } from "./maintenance";
@@ -16,6 +17,9 @@ app.use("*", async (c, next) => {
 });
 
 app.route("/api/admin", admin);
+app.route("/api/auth", authRoutes);
+app.route("/api/inboxes", inboxRoutes);
+app.route("/api/messages", messageRoutes);
 app.route("/v1", ingest);
 app.route("/v1/inbox", readApi);
 

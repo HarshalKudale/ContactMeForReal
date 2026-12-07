@@ -22,6 +22,10 @@ export interface Env {
   RESEND_API_KEY?: string;
 
   // Vars
+  /** `selfhosted` (default) or `cloud`. Only `selfhosted` is built: one admin, no public registration. */
+  APP_MODE?: string;
+  /** Optional: the email recorded on the admin's `users` row. Signing in still uses the dashboard password or Access. */
+  ADMIN_EMAIL?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   CF_ACCOUNT_ID?: string;

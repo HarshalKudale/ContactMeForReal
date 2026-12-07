@@ -164,18 +164,19 @@ export async function currentSession(c: Context<{ Bindings: Env }>): Promise<Ses
   return { mode: "password", authenticated: await hasValidSession(c, state.hash!), version: VERSION };
 }
 
+/** CSRF defence in depth on top of SameSite=Strict: state-changing requests made with a session must be same-origin. */
+export function isCrossOriginWrite(c: Context<{ Bindings: Env }>): boolean {
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return false;
+  const origin = c.req.header("Origin");
+  return !!origin && origin !== new URL(c.req.url).origin;
+}
+
 /** Guards every /api/admin/* route except session, setup, login and logout. */
 export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const session = await currentSession(c);
   if (!session.authenticated) {
     return c.json({ ok: false, error: { code: session.mode === "setup" ? "setup_required" : "unauthenticated", message: "Authentication required" } }, 401);
   }
-  // CSRF defence in depth on top of SameSite=Strict: state-changing requests must be same-origin.
-  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
-    const origin = c.req.header("Origin");
-    if (origin && origin !== new URL(c.req.url).origin) {
-      return c.json({ ok: false, error: { code: "bad_origin", message: "Cross-origin request blocked" } }, 403);
-    }
-  }
+  if (isCrossOriginWrite(c)) return c.json({ ok: false, error: { code: "bad_origin", message: "Cross-origin request blocked" } }, 403);
   await next();
 };

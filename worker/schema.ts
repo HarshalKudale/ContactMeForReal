@@ -23,6 +23,7 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 4, run: addKindAndKeyScope },
   { version: 5, run: addSigning },
   { version: 6, run: addDestinations },
+  { version: 7, run: addAgentInbox },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -163,6 +164,65 @@ export async function addKindAndKeyScope(db: D1Database): Promise<void> {
   if (!(await columnsOf(db, "api_keys")).has("scope")) {
     await db.prepare("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'send'").run();
   }
+}
+
+/**
+ * Version 7: the agent inbox (user -> inbox -> message -> replies), a queue that agents claim from.
+ *
+ * It sits next to the form / webhook tables and shares nothing with them. Its message table is `inbox_messages` because
+ * `messages` is already taken. Only additive, and every statement is idempotent.
+ */
+export async function addAgentInbox(db: D1Database): Promise<void> {
+  await runStatements(db, [
+    `CREATE TABLE IF NOT EXISTS users (
+      id            TEXT PRIMARY KEY,
+      email         TEXT UNIQUE NOT NULL,
+      password_hash TEXT,
+      created_at    INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS inboxes (
+      id                    TEXT PRIMARY KEY,
+      user_id               TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      slug                  TEXT NOT NULL,
+      name                  TEXT NOT NULL,
+      description           TEXT,
+      ingest_key_hash       TEXT UNIQUE NOT NULL,
+      agent_key_hash        TEXT UNIQUE NOT NULL,
+      forward_url           TEXT,
+      forward_secret        TEXT,
+      forward_events        TEXT DEFAULT 'message.created',
+      default_lease_seconds INTEGER NOT NULL DEFAULT 300,
+      created_at            INTEGER NOT NULL,
+      UNIQUE(user_id, slug)
+    )`,
+    `CREATE TABLE IF NOT EXISTS inbox_messages (
+      id               TEXT PRIMARY KEY,
+      inbox_id         TEXT NOT NULL REFERENCES inboxes(id) ON DELETE CASCADE,
+      source           TEXT,
+      title            TEXT,
+      content_type     TEXT NOT NULL CHECK (content_type IN ('json','markdown','form','text')),
+      payload          TEXT NOT NULL,
+      status           TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread','claimed','done','failed')),
+      claimed_by       TEXT,
+      claim_expires_at INTEGER,
+      attempts         INTEGER NOT NULL DEFAULT 0,
+      result           TEXT,
+      created_at       INTEGER NOT NULL,
+      updated_at       INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS message_replies (
+      id          TEXT PRIMARY KEY,
+      message_id  TEXT NOT NULL REFERENCES inbox_messages(id) ON DELETE CASCADE,
+      sender_type TEXT NOT NULL CHECK (sender_type IN ('human','agent')),
+      sender_name TEXT NOT NULL,
+      body        TEXT NOT NULL,
+      created_at  INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_inboxes_user ON inboxes(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_inbox_messages_status_created ON inbox_messages(inbox_id, status, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_inbox_messages_claim_expiry ON inbox_messages(inbox_id, status, claim_expires_at)",
+    "CREATE INDEX IF NOT EXISTS idx_replies_message_created ON message_replies(message_id, created_at)",
+  ]);
 }
 
 async function currentVersion(db: D1Database): Promise<number> {
