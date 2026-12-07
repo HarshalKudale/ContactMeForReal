@@ -124,6 +124,23 @@ authRoutes.post("/register", (c) => {
   throw new QueueError(403, "registration_closed", "Registration is closed on a self-hosted instance.");
 });
 
+/** The master key opens every one of the user's inboxes over MCP. One at a time; shown once. */
+authRoutes.get("/master-key", requireAdmin, async (c) => {
+  const row = await c.env.DB.prepare("SELECT master_key_hash FROM users WHERE id = ?").bind(await adminUserId(c.env)).first<{ master_key_hash: string | null }>();
+  return c.json({ ok: true, set: !!row?.master_key_hash });
+});
+
+authRoutes.post("/master-key", requireAdmin, async (c) => {
+  const key = newKey();
+  await c.env.DB.prepare("UPDATE users SET master_key_hash = ? WHERE id = ?").bind(await sha256Hex(key), await adminUserId(c.env)).run();
+  return c.json({ ok: true, key }, 201);
+});
+
+authRoutes.delete("/master-key", requireAdmin, async (c) => {
+  await c.env.DB.prepare("UPDATE users SET master_key_hash = NULL WHERE id = ?").bind(await adminUserId(c.env)).run();
+  return c.json({ ok: true });
+});
+
 // ---- inboxes -------------------------------------------------------------------------------
 
 inboxRoutes.post("/", requireAdmin, async (c) => {

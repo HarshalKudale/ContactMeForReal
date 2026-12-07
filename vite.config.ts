@@ -30,6 +30,7 @@ export default defineConfig({
         },
       },
       "/v1": "http://localhost:8787",
+      "/mcp": "http://localhost:8787",
     },
   },
 });

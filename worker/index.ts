@@ -5,6 +5,7 @@ import { authRoutes, inboxRoutes, messageRoutes } from "./routes/agent-inbox";
 import { ingest } from "./routes/ingest";
 import { readApi } from "./routes/read";
 import { retentionPurge } from "./maintenance";
+import { handleMcp } from "./mcp";
 import { QueueError } from "./queue";
 import { ensureSchema } from "./schema";
 
@@ -14,13 +15,15 @@ app.use("*", async (c, next) => {
   await next();
   c.res.headers.set("X-Content-Type-Options", "nosniff");
   c.res.headers.set("Referrer-Policy", "no-referrer");
-  if (new URL(c.req.url).pathname.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");
+  const path = new URL(c.req.url).pathname;
+  if (path.startsWith("/api/") || path === "/mcp") c.res.headers.set("Cache-Control", "no-store");
 });
 
 app.route("/api/admin", admin);
 app.route("/api/auth", authRoutes);
 app.route("/api/inboxes", inboxRoutes);
 app.route("/api/messages", messageRoutes);
+app.all("/mcp", handleMcp);
 app.route("/v1", ingest);
 app.route("/v1/inbox", readApi);
 
@@ -35,7 +38,7 @@ app.onError((e, c) => {
 // `assets.run_worker_first` is `true` (the array form needs a newer Wrangler than the Deploy to
 // Cloudflare flow parses), so every request lands here: API paths go to Hono, the rest to the SPA.
 function isApiPath(pathname: string): boolean {
-  return pathname.startsWith("/api/") || pathname.startsWith("/v1/");
+  return pathname.startsWith("/api/") || pathname.startsWith("/v1/") || pathname === "/mcp";
 }
 
 export default {

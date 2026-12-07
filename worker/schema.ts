@@ -25,6 +25,7 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 6, run: addDestinations },
   { version: 7, run: addAgentInbox },
   { version: 8, run: addForwardStatus },
+  { version: 9, run: addMasterKey },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -232,6 +233,12 @@ export async function addForwardStatus(db: D1Database): Promise<void> {
   if (!cols.has("forward_last_status")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_status TEXT").run();
   if (!cols.has("forward_last_error")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_error TEXT").run();
   if (!cols.has("forward_last_at")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_at INTEGER").run();
+}
+
+/** Version 9: a user's master key (hashed), which opens all of their agent inboxes over MCP. */
+export async function addMasterKey(db: D1Database): Promise<void> {
+  if (!(await columnsOf(db, "users")).has("master_key_hash")) await db.prepare("ALTER TABLE users ADD COLUMN master_key_hash TEXT").run();
+  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_master_key ON users(master_key_hash)").run();
 }
 
 async function currentVersion(db: D1Database): Promise<number> {
