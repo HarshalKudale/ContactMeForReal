@@ -24,6 +24,7 @@ export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<voi
   { version: 5, run: addSigning },
   { version: 6, run: addDestinations },
   { version: 7, run: addAgentInbox },
+  { version: 8, run: addForwardStatus },
 ];
 
 const VERSION_KEY = "schema_version";
@@ -223,6 +224,14 @@ export async function addAgentInbox(db: D1Database): Promise<void> {
     "CREATE INDEX IF NOT EXISTS idx_inbox_messages_claim_expiry ON inbox_messages(inbox_id, status, claim_expires_at)",
     "CREATE INDEX IF NOT EXISTS idx_replies_message_created ON message_replies(message_id, created_at)",
   ]);
+}
+
+/** Version 8: how the last webhook delivery of an agent inbox went, so a failing address is visible. */
+export async function addForwardStatus(db: D1Database): Promise<void> {
+  const cols = await columnsOf(db, "inboxes");
+  if (!cols.has("forward_last_status")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_status TEXT").run();
+  if (!cols.has("forward_last_error")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_error TEXT").run();
+  if (!cols.has("forward_last_at")) await db.prepare("ALTER TABLE inboxes ADD COLUMN forward_last_at INTEGER").run();
 }
 
 async function currentVersion(db: D1Database): Promise<number> {

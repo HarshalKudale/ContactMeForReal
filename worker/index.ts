@@ -5,6 +5,7 @@ import { authRoutes, inboxRoutes, messageRoutes } from "./routes/agent-inbox";
 import { ingest } from "./routes/ingest";
 import { readApi } from "./routes/read";
 import { retentionPurge } from "./maintenance";
+import { QueueError } from "./queue";
 import { ensureSchema } from "./schema";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -26,6 +27,7 @@ app.route("/v1/inbox", readApi);
 app.get("/v1/health", (c) => c.json({ ok: true }));
 app.notFound((c) => c.json({ ok: false, error: { code: "not_found", message: "Not found" } }, 404));
 app.onError((e, c) => {
+  if (e instanceof QueueError) return c.json({ ok: false, error: { code: e.code, message: e.message, field: e.field } }, e.status);
   console.error("unhandled", e);
   return c.json({ ok: false, error: { code: "internal", message: "Internal error" } }, 500);
 });

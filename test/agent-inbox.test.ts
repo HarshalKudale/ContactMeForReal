@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
 import type { Env } from "../worker/env";
 import { addAgentInbox, migrate } from "../worker/schema";
@@ -6,7 +7,10 @@ import { sqliteD1 } from "./helpers/d1";
 
 // Everything goes through the Worker's real `fetch`, so routing, schema setup and auth are exercised too.
 const ORIGIN = "https://mail.test";
-const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
+const deferred: Promise<unknown>[] = [];
+const ctx = { waitUntil: (p: Promise<unknown>) => void deferred.push(p), passThroughOnException: () => {} } as unknown as ExecutionContext;
+/** Waits for everything the Worker left running after its responses (webhook deliveries). */
+const settle = () => Promise.all(deferred.splice(0));
 
 let env: Env;
 let raw: ReturnType<typeof sqliteD1>["raw"];
@@ -250,5 +254,115 @@ describe("migration v7", () => {
     raw.exec("DELETE FROM inboxes");
     expect(raw.prepare("SELECT COUNT(*) AS n FROM inbox_messages").get()).toEqual({ n: 0 });
     expect(raw.prepare("SELECT COUNT(*) AS n FROM message_replies").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("inbox settings", () => {
+  it("renames, deletes with everything in it, and rotates a key so the old one stops working", async () => {
+    const box = await makeInbox();
+    await send(box);
+    const url = `/api/inboxes/${box.id}`;
+    const renamed = await call("PATCH", url, { session: true, body: { name: "Renamed", default_lease_seconds: 30 } });
+    expect(renamed.json.inbox).toMatchObject({ name: "Renamed", slug: box.slug, default_lease_seconds: 30 });
+    expect((await call("GET", url, { session: true })).json.counts).toEqual({ unread: 1, claimed: 0, done: 0, failed: 0 });
+
+    const rotated = await call("POST", `${url}/rotate-key`, { session: true, body: { which: "ingest" } });
+    expect((await call("POST", `${url}/messages`, { key: box.ingest, body: {} })).status).toBe(401);
+    expect((await call("POST", `${url}/messages`, { key: rotated.json.key, body: {} })).status).toBe(201);
+    expect((await call("GET", `${url}/messages`, { key: box.agent })).status).toBe(200);
+
+    expect((await call("DELETE", url, { key: box.agent })).status).toBe(401);
+    expect((await call("DELETE", url, { session: true })).status).toBe(200);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM inbox_messages").get()).toEqual({ n: 0 });
+    expect((await call("GET", url, { session: true })).status).toBe(404);
+  });
+
+  it("only accepts a public https address to forward to", async () => {
+    const box = await makeInbox();
+    const url = `/api/inboxes/${box.id}`;
+    for (const bad of ["http://example.com/h", "https://127.0.0.1/h", "https://0x7f000001/", "https://[::1]/", "https://localhost/", "https://db.internal/x", "https://user:pw@example.com/", "https://mail.test/api", "nope"]) {
+      expect((await call("PATCH", url, { session: true, body: { forward_url: bad } })).status, bad).toBe(400);
+    }
+    const ok = await call("PATCH", url, { session: true, body: { forward_url: "https://hooks.example.com:8443/a?b=1" } });
+    expect(ok.json.inbox.forward_url).toBe("https://hooks.example.com:8443/a?b=1");
+    expect((await call("PATCH", url, { session: true, body: { forward_events: ["message.deleted"] } })).status).toBe(400);
+  });
+});
+
+describe("webhook forwarding", () => {
+  let sent: { url: string; headers: Record<string, string>; body: string }[];
+  let answer: number;
+
+  beforeEach(() => {
+    sent = [];
+    answer = 200;
+    deferred.length = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      expect(init.redirect).toBe("manual");
+      sent.push({ url, headers: init.headers as Record<string, string>, body: init.body as string });
+      return new Response(null, { status: answer });
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const configure = (box: Box, body: object) => call("PATCH", `/api/inboxes/${box.id}`, { session: true, body });
+  const settings = async (box: Box) => (await call("GET", `/api/inboxes/${box.id}`, { session: true })).json.inbox;
+
+  it("sends new messages signed over timestamp and body, with the secret stored encrypted", async () => {
+    const box = await makeInbox();
+    const set = await configure(box, { forward_url: "https://hooks.example.com/in", generate_forward_secret: true });
+    const secret = set.json.forward_secret as string;
+    expect(secret).toMatch(/^whsec_/);
+    expect(JSON.stringify(raw.prepare("SELECT * FROM inboxes").get())).not.toContain(secret);
+    expect(JSON.stringify(await settings(box))).not.toContain(secret);
+
+    const id = await send(box, { title: "Ping" });
+    await settle();
+    expect(sent).toHaveLength(1);
+    const [req] = sent;
+    expect(req.url).toBe("https://hooks.example.com/in");
+    expect(JSON.parse(req.body)).toMatchObject({ event: "message.created", inbox_id: box.id, message: { id, title: "Ping", status: "unread" } });
+    const expected = createHmac("sha256", secret).update(`${req.headers["X-Inbox-Timestamp"]}.${req.body}`).digest("hex");
+    expect(req.headers["X-Inbox-Signature"]).toBe(`sha256=${expected}`);
+    expect(await settings(box)).toMatchObject({ forward_last_status: "ok", forward_last_error: null });
+  });
+
+  it("sends only the chosen events, with the reply's sender so an agent can skip its own", async () => {
+    const box = await makeInbox();
+    await configure(box, { forward_url: "https://hooks.example.com/in", forward_events: ["message.replied"] });
+    const id = await send(box);
+    await settle();
+    expect(sent).toHaveLength(0);
+    await call("POST", `/api/messages/${id}/replies`, { key: box.agent, body: { body: "done", sender_name: "bot" } });
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].headers["X-Inbox-Signature"]).toBeUndefined();
+    expect(JSON.parse(sent[0].body)).toMatchObject({ event: "message.replied", reply: { sender_type: "agent", sender_name: "bot" } });
+  });
+
+  it("records a failure without affecting the sender, retrying only server errors", async () => {
+    const box = await makeInbox();
+    await configure(box, { forward_url: "https://hooks.example.com/in" });
+    answer = 503;
+    await send(box);
+    await settle();
+    expect(sent).toHaveLength(2);
+    expect(await settings(box)).toMatchObject({ forward_last_status: "failed", forward_last_error: "The address answered 503." });
+    sent.length = 0;
+    answer = 302;
+    await send(box);
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect((await settings(box)).forward_last_error).toContain("redirect");
+  });
+
+  it("never sends unsigned when the stored secret can't be read", async () => {
+    const box = await makeInbox();
+    await configure(box, { forward_url: "https://hooks.example.com/in", forward_secret: "pasted-secret" });
+    raw.exec("UPDATE inboxes SET forward_secret = 'v2:broken'");
+    await send(box);
+    await settle();
+    expect(sent).toHaveLength(0);
+    expect((await settings(box)).forward_last_status).toBe("failed");
   });
 });

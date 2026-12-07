@@ -1,23 +1,32 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../env";
+import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "../agent-forward";
 import { currentSession, isCrossOriginWrite, requireAdmin } from "../auth";
 import { randomToken, sha256Hex } from "../crypto";
 import { maybeRunMaintenance } from "../maintenance";
 import { MAX_BODY_BYTES, PayloadError, cleanLine, readCapped } from "../payload";
+import {
+  QueueError, ack, addReply, claimNext, createMessage, getInbox, getMessage, listMessages, nack, newId, optionalText, parseLease,
+  setStatus, withReplies, type ContentType, type InboxRow, type MessageRow, type SenderType,
+} from "../queue";
 import { hit } from "../ratelimit";
 import { adminUserId } from "../users";
 
 /**
- * The agent inbox: anything POSTs a message, agents claim it, work on it, then ack or nack it.
+ * The agent inbox over REST: anything POSTs a message, agents claim it, work on it, then ack or nack it.
  *
- *   POST  /api/inboxes                      create (admin)
- *   GET   /api/inboxes                      list (admin)
- *   POST  /api/inboxes/:inboxId/messages    ingest (ingest or agent key)
- *   GET   /api/inboxes/:inboxId/messages    list ?status=&limit=   (agent key or admin)
- *   POST  /api/inboxes/:inboxId/claim       take the oldest available message
- *   GET   /api/messages/:id                 one message with its replies
- *   POST  /api/messages/:id/ack | /nack | /replies
- *   PATCH /api/messages/:id                 set the status by hand (admin)
+ *   POST   /api/inboxes                          create (admin)
+ *   GET    /api/inboxes                          list with counts (admin)
+ *   GET    /api/inboxes/:inboxId                 one inbox and its settings (admin)
+ *   PATCH  /api/inboxes/:inboxId                 rename, lease, webhook forwarding (admin)
+ *   DELETE /api/inboxes/:inboxId                 delete it and everything in it (admin)
+ *   POST   /api/inboxes/:inboxId/rotate-key      replace the ingest or agent key (admin)
+ *   POST   /api/inboxes/:inboxId/messages        ingest (ingest or agent key)
+ *   GET    /api/inboxes/:inboxId/messages        list ?status=&limit=   (agent key or admin)
+ *   POST   /api/inboxes/:inboxId/claim           take the oldest available message
+ *   GET    /api/messages/:id                     one message with its replies
+ *   POST   /api/messages/:id/ack | /nack | /replies
+ *   PATCH  /api/messages/:id                     set the status by hand (admin)
  *
  * Each inbox has two keys, stored as SHA-256 hashes. The **ingest key** can only post, so it is the one that may sit in a
  * URL or a public HTML form (`?key=`). The **agent key** reads and works the queue and is only accepted in a header.
@@ -28,57 +37,23 @@ export const authRoutes = new Hono<{ Bindings: Env }>();
 
 type Ctx = Context<{ Bindings: Env }>;
 
-const STATUSES = ["unread", "claimed", "done", "failed"] as const;
-type Status = (typeof STATUSES)[number];
-type ContentType = "json" | "markdown" | "form" | "text";
-
 const INGEST_PER_MINUTE = 60;
-const MAX_LEASE_SECONDS = 86400;
-const MAX_NOTE = 10_000;
-const MAX_REPLY = 20_000;
 
-interface InboxRow {
-  id: string;
-  user_id: string;
-  slug: string;
-  name: string;
-  description: string | null;
-  ingest_key_hash: string;
-  agent_key_hash: string;
-  default_lease_seconds: number;
-  created_at: number;
+const deferOf = (c: Ctx) => (work: Promise<unknown>) => c.executionCtx.waitUntil(work);
+
+const newKey = () => `cmfr_${randomToken(32)}`;
+
+function publicInbox(r: InboxRow) {
+  return {
+    id: r.id, slug: r.slug, name: r.name, description: r.description, default_lease_seconds: r.default_lease_seconds, created_at: r.created_at,
+    forward_url: r.forward_url,
+    forward_events: eventsOf(r.forward_events),
+    forward_secret_set: !!r.forward_secret,
+    forward_last_status: r.forward_last_status ?? null,
+    forward_last_error: r.forward_last_error ?? null,
+    forward_last_at: r.forward_last_at ?? null,
+  };
 }
-
-interface MessageRow {
-  id: string;
-  inbox_id: string;
-  source: string | null;
-  title: string | null;
-  content_type: ContentType;
-  payload: string;
-  status: Status;
-  claimed_by: string | null;
-  claim_expires_at: number | null;
-  attempts: number;
-  result: string | null;
-  created_at: number;
-  updated_at: number;
-}
-
-function err(c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429 | 501, code: string, message: string, field?: string) {
-  return c.json({ ok: false, error: { code, message, field } }, status);
-}
-
-const newId = (prefix: "inb" | "msg" | "rep") => `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
-
-const publicInbox = ({ id, slug, name, description, default_lease_seconds, created_at }: InboxRow) => ({
-  id, slug, name, description, default_lease_seconds, created_at,
-});
-
-const getInbox = (env: Env, id: string) => env.DB.prepare("SELECT * FROM inboxes WHERE id = ?").bind(id).first<InboxRow>();
-
-const repliesOf = async (env: Env, messageId: string) =>
-  (await env.DB.prepare("SELECT * FROM message_replies WHERE message_id = ? ORDER BY created_at, rowid").bind(messageId).all()).results;
 
 const headerKey = (c: Ctx) => /^Bearer\s+(\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1] ?? c.req.header("X-API-Key");
 
@@ -86,38 +61,52 @@ const headerKey = (c: Ctx) => /^Bearer\s+(\S+)$/i.exec(c.req.header("Authorizati
  * Who may read and work this inbox: the holder of its agent key, or the signed-in user who owns it. A key that was sent
  * is the only thing checked: a wrong one never falls back to the session cookie.
  */
-async function authorize(c: Ctx, inbox: InboxRow): Promise<{ sender: "agent" | "human" } | Response> {
+async function authorize(c: Ctx, inbox: InboxRow): Promise<SenderType> {
   const key = headerKey(c);
   if (key) {
     const hash = await sha256Hex(key);
-    if (hash === inbox.agent_key_hash) return { sender: "agent" };
-    if (hash === inbox.ingest_key_hash) return err(c, 403, "wrong_key_scope", "This is an ingest key. Use the inbox's agent key.");
-    return err(c, 401, "invalid_api_key", "Invalid API key");
+    if (hash === inbox.agent_key_hash) return "agent";
+    if (hash === inbox.ingest_key_hash) throw new QueueError(403, "wrong_key_scope", "This is an ingest key. Use the inbox's agent key.");
+    throw new QueueError(401, "invalid_api_key", "Invalid API key");
   }
-  if (!(await currentSession(c)).authenticated) return err(c, 401, "unauthenticated", "Send the agent key as 'Authorization: Bearer <key>', or sign in.");
-  if (isCrossOriginWrite(c)) return err(c, 403, "bad_origin", "Cross-origin request blocked");
-  if (inbox.user_id !== (await adminUserId(c.env))) return err(c, 404, "not_found", "Inbox not found");
-  return { sender: "human" };
+  if (!(await currentSession(c)).authenticated) throw new QueueError(401, "unauthenticated", "Send the agent key as 'Authorization: Bearer <key>', or sign in.");
+  if (isCrossOriginWrite(c)) throw new QueueError(403, "bad_origin", "Cross-origin request blocked");
+  if (inbox.user_id !== (await adminUserId(c.env))) throw new QueueError(404, "not_found", "Inbox not found");
+  return "human";
 }
 
-/** Loads a message and checks the caller may work its inbox. */
-async function authorizeMessage(c: Ctx): Promise<{ message: MessageRow; sender: "agent" | "human" } | Response> {
-  const message = await c.env.DB.prepare("SELECT * FROM inbox_messages WHERE id = ?").bind(c.req.param("id")).first<MessageRow>();
+async function openInbox(c: Ctx): Promise<{ inbox: InboxRow; sender: SenderType }> {
+  const inbox = await getInbox(c.env, c.req.param("inboxId") ?? "");
+  if (!inbox) throw new QueueError(404, "not_found", "Inbox not found");
+  return { inbox, sender: await authorize(c, inbox) };
+}
+
+async function openMessage(c: Ctx): Promise<{ message: MessageRow; inbox: InboxRow; sender: SenderType }> {
+  const message = await getMessage(c.env, c.req.param("id") ?? "");
   const inbox = message && (await getInbox(c.env, message.inbox_id));
-  if (!message || !inbox) return err(c, 404, "not_found", "Message not found");
-  const auth = await authorize(c, inbox);
-  return auth instanceof Response ? auth : { message, sender: auth.sender };
+  if (!message || !inbox) throw new QueueError(404, "not_found", "Message not found");
+  return { message, inbox, sender: await authorize(c, inbox) };
+}
+
+/** An inbox the signed-in admin owns (routes behind `requireAdmin`). */
+async function ownInbox(c: Ctx): Promise<InboxRow> {
+  const inbox = await getInbox(c.env, c.req.param("inboxId") ?? "");
+  if (!inbox || inbox.user_id !== (await adminUserId(c.env))) throw new QueueError(404, "not_found", "Inbox not found");
+  return inbox;
+}
+
+async function readBody(c: Ctx): Promise<string> {
+  try {
+    return new TextDecoder().decode(await readCapped(c.req.raw, MAX_BODY_BYTES));
+  } catch (e) {
+    if (e instanceof PayloadError) throw new QueueError(413, e.code, e.message);
+    throw e;
+  }
 }
 
 /** A JSON object body. Empty means `{}`; anything unparseable is refused, so a typo can't silently drop `worker_id`. */
-async function jsonBody(c: Ctx): Promise<Record<string, unknown> | Response> {
-  let text: string;
-  try {
-    text = new TextDecoder().decode(await readCapped(c.req.raw, MAX_BODY_BYTES)).trim();
-  } catch (e) {
-    if (e instanceof PayloadError) return err(c, 413, e.code, e.message);
-    throw e;
-  }
+async function jsonBody(c: Ctx): Promise<Record<string, unknown>> {
+  const text = (await readBody(c)).trim();
   if (!text) return {};
   try {
     const data = JSON.parse(text) as unknown;
@@ -125,69 +114,132 @@ async function jsonBody(c: Ctx): Promise<Record<string, unknown> | Response> {
   } catch {
     /* fall through */
   }
-  return err(c, 400, "invalid_json", "Body must be a JSON object");
-}
-
-/** An optional string field: undefined when absent, a Response when it isn't usable. */
-function optionalText(c: Ctx, body: Record<string, unknown>, field: string, max: number): string | undefined | Response {
-  const v = body[field];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string" || !v.trim() || v.length > max) return err(c, 400, "validation", `${field} must be text of at most ${max} characters`, field);
-  return v.trim();
+  throw new QueueError(400, "invalid_json", "Body must be a JSON object");
 }
 
 // ---- auth ----------------------------------------------------------------------------------
 
-authRoutes.post("/register", (c) =>
-  c.env.APP_MODE === "cloud"
-    ? err(c, 501, "not_implemented", "Cloud mode isn't built yet.")
-    : err(c, 403, "registration_closed", "Registration is closed on a self-hosted instance."),
-);
+authRoutes.post("/register", (c) => {
+  if (c.env.APP_MODE === "cloud") throw new QueueError(501, "not_implemented", "Cloud mode isn't built yet.");
+  throw new QueueError(403, "registration_closed", "Registration is closed on a self-hosted instance.");
+});
 
 // ---- inboxes -------------------------------------------------------------------------------
 
 inboxRoutes.post("/", requireAdmin, async (c) => {
   const body = await jsonBody(c);
-  if (body instanceof Response) return body;
   const name = typeof body.name === "string" ? cleanLine(body.name, 80) : "";
-  if (!name) return err(c, 400, "validation", "name is required", "name");
+  if (!name) throw new QueueError(400, "validation", "name is required", "name");
   const slug = body.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
   if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) {
-    return err(c, 400, "validation", "slug must be lowercase letters, numbers and hyphens (at most 64)", "slug");
+    throw new QueueError(400, "validation", "slug must be lowercase letters, numbers and hyphens (at most 64)", "slug");
   }
   const description = typeof body.description === "string" ? cleanLine(body.description, 300) || null : null;
-  const lease = body.default_lease_seconds ?? 300;
-  if (typeof lease !== "number" || !Number.isInteger(lease) || lease < 1 || lease > MAX_LEASE_SECONDS) {
-    return err(c, 400, "validation", `default_lease_seconds must be a whole number from 1 to ${MAX_LEASE_SECONDS}`, "default_lease_seconds");
-  }
-  const ingest_key = `cmfr_${randomToken(32)}`;
-  const agent_key = `cmfr_${randomToken(32)}`;
-  const row: InboxRow = {
-    id: newId("inb"), user_id: await adminUserId(c.env), slug, name, description,
-    ingest_key_hash: await sha256Hex(ingest_key), agent_key_hash: await sha256Hex(agent_key),
-    default_lease_seconds: lease, created_at: Date.now(),
-  };
+  const lease = parseLease(body.default_lease_seconds ?? 300, "default_lease_seconds");
+  const ingest_key = newKey();
+  const agent_key = newKey();
+  const id = newId("inb");
   const res = await c.env.DB.prepare(
     `INSERT INTO inboxes (id, user_id, slug, name, description, ingest_key_hash, agent_key_hash, default_lease_seconds, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, slug) DO NOTHING`,
   )
-    .bind(row.id, row.user_id, row.slug, row.name, row.description, row.ingest_key_hash, row.agent_key_hash, row.default_lease_seconds, row.created_at)
+    .bind(id, await adminUserId(c.env), slug, name, description, await sha256Hex(ingest_key), await sha256Hex(agent_key), lease, Date.now())
     .run();
-  if (!res.meta.changes) return err(c, 409, "slug_taken", `You already have an inbox with the slug "${slug}"`, "slug");
+  if (!res.meta.changes) throw new QueueError(409, "slug_taken", `You already have an inbox with the slug "${slug}"`, "slug");
   // The only time the keys are ever shown.
-  return c.json({ ok: true, inbox: publicInbox(row), ingest_key, agent_key }, 201);
+  return c.json({ ok: true, inbox: publicInbox((await getInbox(c.env, id))!), ingest_key, agent_key }, 201);
 });
 
 inboxRoutes.get("/", requireAdmin, async (c) => {
   const rows = (
     await c.env.DB.prepare(
       `SELECT i.*, (SELECT COUNT(*) FROM inbox_messages m WHERE m.inbox_id = i.id AND m.status = 'unread') AS unread_count
-       FROM inboxes i WHERE i.user_id = ? ORDER BY i.created_at`,
+       FROM inboxes i WHERE i.user_id = ? ORDER BY i.created_at, i.rowid`,
     )
       .bind(await adminUserId(c.env))
       .all<InboxRow & { unread_count: number }>()
   ).results;
   return c.json({ ok: true, inboxes: rows.map((r) => ({ ...publicInbox(r), unread_count: r.unread_count })) });
+});
+
+inboxRoutes.get("/:inboxId", requireAdmin, async (c) => {
+  const inbox = await ownInbox(c);
+  const counts = { unread: 0, claimed: 0, done: 0, failed: 0 };
+  const rows = await c.env.DB.prepare("SELECT status, COUNT(*) AS n FROM inbox_messages WHERE inbox_id = ? GROUP BY status")
+    .bind(inbox.id)
+    .all<{ status: keyof typeof counts; n: number }>();
+  for (const r of rows.results) counts[r.status] = r.n;
+  return c.json({ ok: true, inbox: publicInbox(inbox), counts });
+});
+
+inboxRoutes.patch("/:inboxId", requireAdmin, async (c) => {
+  const inbox = await ownInbox(c);
+  const body = await jsonBody(c);
+  const next = { ...inbox };
+
+  if (body.name !== undefined) {
+    next.name = typeof body.name === "string" ? cleanLine(body.name, 80) : "";
+    if (!next.name) throw new QueueError(400, "validation", "name is required", "name");
+  }
+  if (body.description !== undefined) next.description = typeof body.description === "string" ? cleanLine(body.description, 300) || null : null;
+  if (body.default_lease_seconds !== undefined) next.default_lease_seconds = parseLease(body.default_lease_seconds, "default_lease_seconds");
+
+  if (body.forward_url !== undefined) {
+    if (body.forward_url === null || body.forward_url === "") {
+      next.forward_url = null;
+    } else {
+      const url = parseForwardUrl(body.forward_url);
+      if (!url) throw new QueueError(400, "validation", "Use an https:// address with an ordinary public hostname (no IP address or local name).", "forward_url");
+      if (new URL(url).host === new URL(c.req.url).host) throw new QueueError(400, "validation", "An inbox can't forward to this same app.", "forward_url");
+      next.forward_url = url;
+    }
+    // A new address starts with a clean record.
+    if (next.forward_url !== inbox.forward_url) Object.assign(next, { forward_last_status: null, forward_last_error: null, forward_last_at: null });
+  }
+  if (body.forward_events !== undefined) {
+    const events = body.forward_events;
+    if (!Array.isArray(events) || events.some((e) => !(FORWARD_EVENTS as readonly unknown[]).includes(e))) {
+      throw new QueueError(400, "validation", `forward_events must be a list of ${FORWARD_EVENTS.join(", ")}`, "forward_events");
+    }
+    next.forward_events = FORWARD_EVENTS.filter((e) => events.includes(e)).join(",");
+  }
+
+  // The secret is stored encrypted (it has to be read back to sign) and is only ever shown when it was generated here.
+  let generated: string | undefined;
+  if (body.generate_forward_secret === true) {
+    generated = `whsec_${randomToken(32)}`;
+    next.forward_secret = await sealForwardSecret(c.env, inbox.id, generated);
+  } else if (body.forward_secret !== undefined) {
+    if (body.forward_secret === null || body.forward_secret === "") next.forward_secret = null;
+    else next.forward_secret = await sealForwardSecret(c.env, inbox.id, optionalText(body.forward_secret, "forward_secret", 200)!);
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE inboxes SET name = ?, description = ?, default_lease_seconds = ?, forward_url = ?, forward_events = ?, forward_secret = ?,
+       forward_last_status = ?, forward_last_error = ?, forward_last_at = ? WHERE id = ?`,
+  )
+    .bind(next.name, next.description, next.default_lease_seconds, next.forward_url, next.forward_events, next.forward_secret,
+      next.forward_last_status, next.forward_last_error, next.forward_last_at, inbox.id)
+    .run();
+  return c.json({ ok: true, inbox: publicInbox((await getInbox(c.env, inbox.id))!), ...(generated ? { forward_secret: generated } : {}) });
+});
+
+inboxRoutes.delete("/:inboxId", requireAdmin, async (c) => {
+  const inbox = await ownInbox(c);
+  await c.env.DB.prepare("DELETE FROM inboxes WHERE id = ?").bind(inbox.id).run(); // messages and replies cascade
+  return c.json({ ok: true });
+});
+
+/** The old key stops working at once. */
+inboxRoutes.post("/:inboxId/rotate-key", requireAdmin, async (c) => {
+  const inbox = await ownInbox(c);
+  const which = (await jsonBody(c)).which;
+  if (which !== "ingest" && which !== "agent") throw new QueueError(400, "validation", "which must be ingest or agent", "which");
+  const key = newKey();
+  await c.env.DB.prepare(`UPDATE inboxes SET ${which === "ingest" ? "ingest_key_hash" : "agent_key_hash"} = ? WHERE id = ?`)
+    .bind(await sha256Hex(key), inbox.id)
+    .run();
+  return c.json({ ok: true, which, key }, 201);
 });
 
 // ---- ingest --------------------------------------------------------------------------------
@@ -205,224 +257,79 @@ function formToJson(body: string): string {
     const prev = fields.get(k);
     fields.set(k, prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]);
   }
-  return JSON.stringify(Object.fromEntries(fields));
-}
-
-/** A short summary for lists: a Markdown heading or first line, or the JSON / form `title`, `subject` or `event`. */
-function deriveTitle(type: ContentType, payload: string): string {
-  let found = "";
-  if (type === "json" || type === "form") {
-    const data = JSON.parse(payload) as unknown;
-    if (data && typeof data === "object") {
-      const record = data as Record<string, unknown>;
-      found = ["title", "subject", "event"].map((k) => record[k]).find((v): v is string => typeof v === "string" && !!v.trim()) ?? "";
-    }
-  } else {
-    const lines = payload.split("\n").map((l) => l.trim()).filter(Boolean);
-    const heading = type === "markdown" ? lines.find((l) => /^#{1,6}\s/.test(l)) : undefined;
-    found = (heading ?? lines[0] ?? "").replace(/^#{1,6}\s+/, "");
-  }
-  return cleanLine(found) || "New message";
+  return fields.size ? JSON.stringify(Object.fromEntries(fields)) : "";
 }
 
 inboxRoutes.post("/:inboxId/messages", async (c) => {
   c.executionCtx.waitUntil(maybeRunMaintenance(c.env).catch((e) => console.error("maintenance failed", e)));
   const inbox = await getInbox(c.env, c.req.param("inboxId"));
-  if (!inbox) return err(c, 404, "not_found", "Inbox not found");
+  if (!inbox) throw new QueueError(404, "not_found", "Inbox not found");
 
   const fromHeader = headerKey(c);
   const key = fromHeader ?? c.req.query("key");
-  if (!key) return err(c, 401, "missing_api_key", "Send your key as 'Authorization: Bearer <key>'");
+  if (!key) throw new QueueError(401, "missing_api_key", "Send your key as 'Authorization: Bearer <key>'");
   const hash = await sha256Hex(key);
   const scope = hash === inbox.ingest_key_hash ? "ingest" : hash === inbox.agent_key_hash ? "agent" : null;
-  if (!scope) return err(c, 401, "invalid_api_key", "Invalid API key");
-  if (scope === "agent" && !fromHeader) return err(c, 403, "wrong_key_scope", "Only the ingest key can be used in the address.");
+  if (!scope) throw new QueueError(401, "invalid_api_key", "Invalid API key");
+  if (scope === "agent" && !fromHeader) throw new QueueError(403, "wrong_key_scope", "Only the ingest key can be used in the address.");
 
   // Counted per key, so a flood on a public form can't block agents handing work to each other.
   const rl = await hit(c.env, `queue:${inbox.id}:${scope}`, 60);
   if (rl.count > INGEST_PER_MINUTE) {
     c.header("Retry-After", String(rl.resetIn));
-    return err(c, 429, "rate_limited", "Too many messages, try again shortly");
+    throw new QueueError(429, "rate_limited", "Too many messages, try again shortly");
   }
 
-  const type = CONTENT_TYPES[(c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase()];
-  if (!type) return err(c, 415, "unsupported_media_type", `Use ${Object.keys(CONTENT_TYPES).join(", ")}`);
-  let payload: string;
-  try {
-    payload = new TextDecoder().decode(await readCapped(c.req.raw, MAX_BODY_BYTES));
-  } catch (e) {
-    if (e instanceof PayloadError) return err(c, 413, e.code, e.message);
-    throw e;
-  }
-  if (!payload.trim()) return err(c, 400, "empty_body", "The message is empty");
-  if (type === "json") {
-    try {
-      JSON.parse(payload);
-    } catch {
-      return err(c, 400, "invalid_json", "Body is not valid JSON");
-    }
-  } else if (type === "form") {
-    payload = formToJson(payload);
-  }
-
-  const id = newId("msg");
-  const title = cleanLine(c.req.header("X-Title") ?? "") || deriveTitle(type, payload);
-  const source = cleanLine(c.req.header("X-Source") ?? "", 80) || null;
-  const now = Date.now();
-  await c.env.DB.prepare("INSERT INTO inbox_messages (id, inbox_id, source, title, content_type, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, inbox.id, source, title, type, payload, now, now)
-    .run();
-  return c.json({ ok: true, id, title }, 201);
+  const contentType = CONTENT_TYPES[(c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase()];
+  if (!contentType) throw new QueueError(415, "unsupported_media_type", `Use ${Object.keys(CONTENT_TYPES).join(", ")}`);
+  const body = await readBody(c);
+  const message = await createMessage(c.env, deferOf(c), inbox, {
+    contentType,
+    payload: contentType === "form" ? formToJson(body) : body,
+    title: c.req.header("X-Title"),
+    source: c.req.header("X-Source"),
+  });
+  return c.json({ ok: true, id: message.id, title: message.title }, 201);
 });
 
 // ---- queue ---------------------------------------------------------------------------------
 
 inboxRoutes.get("/:inboxId/messages", async (c) => {
-  const inbox = await getInbox(c.env, c.req.param("inboxId"));
-  if (!inbox) return err(c, 404, "not_found", "Inbox not found");
-  const auth = await authorize(c, inbox);
-  if (auth instanceof Response) return auth;
-  const status = c.req.query("status");
-  if (status && !(STATUSES as readonly string[]).includes(status)) return err(c, 400, "validation", `status must be ${STATUSES.join(", ")}`, "status");
-  const limit = Math.min(100, Math.max(1, Math.floor(Number(c.req.query("limit") ?? 50)) || 50));
-  const rows = await c.env.DB.prepare(`SELECT * FROM inbox_messages WHERE inbox_id = ?${status ? " AND status = ?" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-    .bind(inbox.id, ...(status ? [status] : []), limit)
-    .all<MessageRow>();
-  return c.json({ ok: true, messages: rows.results });
+  const { inbox } = await openInbox(c);
+  return c.json({ ok: true, messages: await listMessages(c.env, inbox.id, c.req.query("status"), c.req.query("limit")) });
 });
 
 inboxRoutes.post("/:inboxId/claim", async (c) => {
-  const inbox = await getInbox(c.env, c.req.param("inboxId"));
-  if (!inbox) return err(c, 404, "not_found", "Inbox not found");
-  const auth = await authorize(c, inbox);
-  if (auth instanceof Response) return auth;
+  const { inbox } = await openInbox(c);
   const body = await jsonBody(c);
-  if (body instanceof Response) return body;
-  const worker = optionalText(c, body, "worker_id", 100);
-  if (worker instanceof Response) return worker;
-  if (!worker) return err(c, 400, "validation", "worker_id is required", "worker_id");
-  const lease = body.lease_seconds ?? inbox.default_lease_seconds;
-  if (typeof lease !== "number" || !Number.isInteger(lease) || lease < 1 || lease > MAX_LEASE_SECONDS) {
-    return err(c, 400, "validation", `lease_seconds must be a whole number from 1 to ${MAX_LEASE_SECONDS}`, "lease_seconds");
-  }
-
-  // One statement, so it is atomic: D1 runs writes one at a time and two claimers can't get the same row.
-  const now = Date.now();
-  const message = await c.env.DB.prepare(
-    `UPDATE inbox_messages
-     SET status = 'claimed', claimed_by = ?, claim_expires_at = ?, attempts = attempts + 1, updated_at = ?
-     WHERE id = (
-       SELECT id FROM inbox_messages
-       WHERE inbox_id = ? AND (status = 'unread' OR (status = 'claimed' AND claim_expires_at < ?))
-       ORDER BY created_at, rowid
-       LIMIT 1
-     )
-     RETURNING *`,
-  )
-    .bind(worker, now + lease * 1000, now, inbox.id, now)
-    .first<MessageRow>();
-  if (!message) return c.body(null, 204);
-  return c.json({ ok: true, message: { ...message, replies: await repliesOf(c.env, message.id) } });
+  const message = await claimNext(c.env, inbox, body.worker_id, body.lease_seconds);
+  return message ? c.json({ ok: true, message }) : c.body(null, 204);
 });
 
 messageRoutes.get("/:id", async (c) => {
-  const a = await authorizeMessage(c);
-  if (a instanceof Response) return a;
-  return c.json({ ok: true, message: { ...a.message, replies: await repliesOf(c.env, a.message.id) } });
+  const { message } = await openMessage(c);
+  return c.json({ ok: true, message: await withReplies(c.env, message) });
 });
 
-/**
- * Ends a claim. Only a claimed message can be ended, and when `worker_id` is sent it must still hold the claim: without
- * it, a worker whose lease ran out could finish a message that someone else has since claimed.
- */
-async function release(c: Ctx, id: string, status: Status, note: string | undefined, worker: string | undefined) {
-  const message = await c.env.DB.prepare(
-    `UPDATE inbox_messages SET status = ?, result = ?, claimed_by = NULL, claim_expires_at = NULL, updated_at = ?
-     WHERE id = ? AND status = 'claimed'${worker ? " AND claimed_by = ?" : ""}
-     RETURNING *`,
-  )
-    .bind(status, note ?? null, Date.now(), id, ...(worker ? [worker] : []))
-    .first<MessageRow>();
-  if (!message) return err(c, 409, "not_claimed", worker ? `This message isn't claimed by "${worker}"` : "This message isn't claimed");
-  return c.json({ ok: true, message });
-}
-
 messageRoutes.post("/:id/ack", async (c) => {
-  const a = await authorizeMessage(c);
-  if (a instanceof Response) return a;
-  const body = await jsonBody(c);
-  if (body instanceof Response) return body;
-  const result = optionalText(c, body, "result", MAX_NOTE);
-  if (result instanceof Response) return result;
-  const worker = optionalText(c, body, "worker_id", 100);
-  if (worker instanceof Response) return worker;
-  return release(c, a.message.id, "done", result, worker);
+  const { message } = await openMessage(c);
+  return c.json({ ok: true, message: await ack(c.env, message.id, await jsonBody(c)) });
 });
 
 messageRoutes.post("/:id/nack", async (c) => {
-  const a = await authorizeMessage(c);
-  if (a instanceof Response) return a;
-  const body = await jsonBody(c);
-  if (body instanceof Response) return body;
-  if (typeof body.requeue !== "boolean") return err(c, 400, "validation", "requeue must be true or false", "requeue");
-  const reason = optionalText(c, body, "reason", MAX_NOTE);
-  if (reason instanceof Response) return reason;
-  const worker = optionalText(c, body, "worker_id", 100);
-  if (worker instanceof Response) return worker;
-  return release(c, a.message.id, body.requeue ? "unread" : "failed", reason, worker);
+  const { message } = await openMessage(c);
+  return c.json({ ok: true, message: await nack(c.env, message.id, await jsonBody(c)) });
 });
 
-/**
- * A manual move (inbox actions, board drag and drop). Moving into `claimed` is a hold by a person with no expiry, so no
- * agent picks it up; moving out clears the claim.
- */
 messageRoutes.patch("/:id", requireAdmin, async (c) => {
   const body = await jsonBody(c);
-  if (body instanceof Response) return body;
-  const status = body.status;
-  if (typeof status !== "string" || !(STATUSES as readonly string[]).includes(status)) {
-    return err(c, 400, "validation", `status must be ${STATUSES.join(", ")}`, "status");
-  }
-  const message = await c.env.DB.prepare(
-    `UPDATE inbox_messages SET
-       claimed_by = CASE WHEN ? <> 'claimed' THEN NULL WHEN status = 'claimed' THEN claimed_by ELSE 'human' END,
-       claim_expires_at = CASE WHEN ? = 'claimed' AND status = 'claimed' THEN claim_expires_at END,
-       status = ?,
-       updated_at = ?
-     WHERE id = ? AND inbox_id IN (SELECT id FROM inboxes WHERE user_id = ?)
-     RETURNING *`,
-  )
-    .bind(status, status, status, Date.now(), c.req.param("id"), await adminUserId(c.env))
-    .first<MessageRow>();
-  if (!message) return err(c, 404, "not_found", "Message not found");
+  const message = await setStatus(c.env, await adminUserId(c.env), c.req.param("id") ?? "", body.status);
+  if (!message) throw new QueueError(404, "not_found", "Message not found");
   return c.json({ ok: true, message });
 });
 
-// ---- replies -------------------------------------------------------------------------------
-
 messageRoutes.post("/:id/replies", async (c) => {
-  const a = await authorizeMessage(c);
-  if (a instanceof Response) return a;
-  const body = await jsonBody(c);
-  if (body instanceof Response) return body;
-  const text = optionalText(c, body, "body", MAX_REPLY);
-  if (text instanceof Response) return text;
-  if (!text) return err(c, 400, "validation", "body is required", "body");
-  const name = optionalText(c, body, "sender_name", 100);
-  if (name instanceof Response) return name;
-  if (!name) return err(c, 400, "validation", "sender_name is required", "sender_name");
-  if (body.reopen !== undefined && typeof body.reopen !== "boolean") return err(c, 400, "validation", "reopen must be true or false", "reopen");
-
-  // Who sent it comes from how they signed in, not from the request: a key is an agent, a session is a person.
-  const reply = { id: newId("rep"), message_id: a.message.id, sender_type: a.sender, sender_name: cleanLine(name, 100), body: text, created_at: Date.now() };
-  await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO message_replies (id, message_id, sender_type, sender_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(reply.id, reply.message_id, reply.sender_type, reply.sender_name, reply.body, reply.created_at),
-    // Reopening only revives finished work: a message someone is holding stays with them.
-    c.env.DB.prepare(
-      `UPDATE inbox_messages SET updated_at = ?${body.reopen ? ", status = CASE WHEN status IN ('done','failed') THEN 'unread' ELSE status END" : ""} WHERE id = ?`,
-    ).bind(reply.created_at, reply.message_id),
-  ]);
-  const after = await c.env.DB.prepare("SELECT status FROM inbox_messages WHERE id = ?").bind(a.message.id).first<{ status: Status }>();
-  return c.json({ ok: true, reply, status: after?.status }, 201);
+  const { message, inbox, sender } = await openMessage(c);
+  const out = await addReply(c.env, deferOf(c), inbox, message.id, sender, await jsonBody(c));
+  return c.json({ ok: true, ...out }, 201);
 });
