@@ -1,59 +1,34 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { SecretLine, Snippets } from "@/components/inbox/connect";
 import { request, useApiMutation } from "@/lib/api";
 import { QUEUE_KEYS } from "@/lib/queue";
 import type { Inbox } from "@shared/types";
 
-interface Created { inbox: Inbox; ingest_key: string; agent_key: string }
-
-export function NewInboxDialog({ open, onClose, onOpenInbox }: { open: boolean; onClose: () => void; onOpenInbox: (id: string) => void }) {
+/** Just a name. Everything about connecting it lives in the inbox you land in. */
+export function NewInboxDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[85svh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-xl"
-        // The keys can't be shown again, so a stray click outside mustn't throw them away.
-        onInteractOutside={(e) => e.preventDefault()}>
-        {open && <Form onOpenInbox={onOpenInbox} />}
-      </DialogContent>
+      <DialogContent className="sm:max-w-md">{open && <Form onCreated={onCreated} />}</DialogContent>
     </Dialog>
   );
 }
 
-function Form({ onOpenInbox }: { onOpenInbox: (id: string) => void }) {
+function Form({ onCreated }: { onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
-  const [created, setCreated] = useState<Created | null>(null);
-  const create = useApiMutation((v: { name: string }) => request<Created>("/api/inboxes", { method: "POST", body: v }), QUEUE_KEYS);
-
-  if (created) {
-    return (
-      <>
-        <DialogHeader>
-          <DialogTitle>{created.inbox.name} is ready</DialogTitle>
-          <DialogDescription>Copy the keys now. They are only shown this once.</DialogDescription>
-        </DialogHeader>
-        <SecretLine label="Ingest key" value={created.ingest_key} />
-        <SecretLine label="Agent key" value={created.agent_key} />
-        <Snippets inboxId={created.inbox.id} honeypot={created.inbox.honeypot_field} ingestKey={created.ingest_key} agentKey={created.agent_key} />
-        <Button onClick={() => onOpenInbox(created.inbox.id)}>Open inbox</Button>
-      </>
-    );
-  }
+  const create = useApiMutation((v: { name: string }) => request<{ inbox: Inbox }>("/api/inboxes", { method: "POST", body: v }), QUEUE_KEYS);
   return (
     <form
       className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
-        try { setCreated(await create.mutateAsync({ name })); } catch { /* shown below */ }
+        try { onCreated((await create.mutateAsync({ name })).inbox.id); } catch { /* shown below */ }
       }}
     >
-      <DialogHeader>
-        <DialogTitle>New inbox</DialogTitle>
-        <DialogDescription>Forms, scripts and webhooks post to it. You and your agents work through what arrives.</DialogDescription>
-      </DialogHeader>
+      <DialogHeader><DialogTitle>New inbox</DialogTitle></DialogHeader>
       <Field>
         <FieldLabel htmlFor="queue-name">Name</FieldLabel>
         <Input id="queue-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Support triage" autoFocus maxLength={80} />

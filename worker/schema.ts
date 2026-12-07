@@ -5,9 +5,9 @@ import type { Env } from "./env";
  * flow provisions the database during `wrangler deploy`, i.e. after any pre-deploy command would have run).
  *
  * Add a change as a new entry in `MIGRATIONS`. Each step must be safe to run again if a deploy is interrupted.
- * Version 11 is the first released shape; it also tidies up databases made while the app was still in development.
+ * Version 12 is the first released shape; it also tidies up databases made while the app was still in development.
  */
-export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<void> }[] = [{ version: 11, run: createSchema }];
+export const MIGRATIONS: { version: number; run: (db: D1Database) => Promise<void> }[] = [{ version: 12, run: createSchema }];
 
 const VERSION_KEY = "schema_version";
 const pending = new WeakMap<object, Promise<void>>();
@@ -37,6 +37,9 @@ const INBOX_SETTINGS: [string, string][] = [
   ["email_last_status", "TEXT"],
   ["email_last_error", "TEXT"],
   ["email_last_at", "INTEGER"],
+  // The keys again, encrypted, so their owner can look them up. Requests are still checked against the hashes.
+  ["ingest_key_sealed", "TEXT"],
+  ["agent_key_sealed", "TEXT"],
 ];
 
 export async function createSchema(db: D1Database): Promise<void> {
@@ -62,7 +65,8 @@ export async function createSchema(db: D1Database): Promise<void> {
       email           TEXT UNIQUE NOT NULL,
       password_hash   TEXT,
       created_at      INTEGER NOT NULL,
-      master_key_hash TEXT
+      master_key_hash TEXT,
+      master_key_sealed TEXT
     )`,
     // Only pending invites are kept; accepting one deletes it.
     `CREATE TABLE IF NOT EXISTS invites (
@@ -141,7 +145,10 @@ export async function createSchema(db: D1Database): Promise<void> {
   for (const [name, type] of [["forward_last_status", "TEXT"], ["forward_last_error", "TEXT"], ["forward_last_at", "INTEGER"], ...INBOX_SETTINGS]) {
     if (!inbox.has(name)) await db.prepare(`ALTER TABLE inboxes ADD COLUMN ${name} ${type}`).run();
   }
-  if (!(await columnsOf(db, "users")).has("master_key_hash")) await db.prepare("ALTER TABLE users ADD COLUMN master_key_hash TEXT").run();
+  const user = await columnsOf(db, "users");
+  for (const name of ["master_key_hash", "master_key_sealed"]) {
+    if (!user.has(name)) await db.prepare(`ALTER TABLE users ADD COLUMN ${name} TEXT`).run();
+  }
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_master_key ON users(master_key_hash)").run();
 }
 

@@ -7,6 +7,7 @@ import Setup from "@/pages/setup";
 import Signup, { SignedInAlready } from "@/pages/signup";
 import SettingsPage from "@/pages/settings";
 import InboxesPage from "@/pages/inboxes";
+import ConnectPage from "@/pages/connect";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
@@ -35,6 +36,7 @@ export default function App() {
       <Route element={<AppShell />}>
         <Route path="/inboxes" element={<InboxesPage />} />
         <Route path="/inboxes/:inboxId" element={<InboxesPage />} />
+        <Route path="/inboxes/:inboxId/connect" element={<ConnectPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/inboxes" replace />} />
       </Route>

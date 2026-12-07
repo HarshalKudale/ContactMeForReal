@@ -30,7 +30,7 @@ export interface Filters {
 export const DEFAULT_FILTERS: Filters = {
   requiredFields: [],
   allowedFields: [],
-  maxFieldLength: 20000,
+  maxFieldLength: 65536,
   maxLinks: null,
   blockedKeywords: [],
   blockedEmailDomains: [],

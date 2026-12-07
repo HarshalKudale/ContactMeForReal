@@ -57,6 +57,8 @@ export interface InboxRow {
   email_last_status: string | null;
   email_last_error: string | null;
   email_last_at: number | null;
+  ingest_key_sealed: string | null;
+  agent_key_sealed: string | null;
 }
 
 export interface MessageRow {
@@ -142,14 +144,22 @@ export async function listMessages(env: Env, inboxId: string, status: unknown, l
   return rows.results;
 }
 
-/** A short summary for lists: a Markdown heading or first line, or the JSON / form `title`, `subject` or `event`. */
+/** GitHub can't set a title, so name its events by what they are about. */
+function githubTitle(record: Record<string, unknown>): string {
+  if (typeof record.zen === "string" && record.hook_id !== undefined) return "GitHub webhook connected";
+  const about = (record.issue ?? record.pull_request ?? record.discussion) as { title?: unknown } | undefined;
+  if (typeof about?.title !== "string") return "";
+  return typeof record.action === "string" ? `${about.title} (${record.action})` : about.title;
+}
+
+/** A short summary for lists: a Markdown heading or first line, the JSON / form `title`, `subject` or `event`, or what a GitHub event is about. */
 function deriveTitle(type: ContentType, payload: string): string {
   let found = "";
   if (type === "json" || type === "form") {
     const data = JSON.parse(payload) as unknown;
     if (data && typeof data === "object") {
       const record = data as Record<string, unknown>;
-      found = ["title", "subject", "event"].map((k) => record[k]).find((v): v is string => typeof v === "string" && !!v.trim()) ?? "";
+      found = ["title", "subject", "event"].map((k) => record[k]).find((v): v is string => typeof v === "string" && !!v.trim()) ?? githubTitle(record);
     }
   } else {
     const lines = payload.split("\n").map((l) => l.trim()).filter(Boolean);

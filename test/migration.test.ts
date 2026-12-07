@@ -22,7 +22,7 @@ describe("schema", () => {
     await createSchema(d1);
     await migrate(d1);
     expect(tables(raw)).toEqual(TABLES);
-    expect(version(raw)).toBe("11");
+    expect(version(raw)).toBe("12");
   });
 
   it("upgrades a development database: accounts and inboxes stay, the old form tables go", async () => {
@@ -39,7 +39,7 @@ describe("schema", () => {
     await migrate(d1);
 
     expect(tables(raw)).toEqual(TABLES);
-    expect(version(raw)).toBe("11");
+    expect(version(raw)).toBe("12");
     expect(raw.prepare("SELECT value FROM settings WHERE key = 'instance_secret'").get()).toMatchObject({ value: "keep-me" });
     expect(raw.prepare("SELECT email, password_hash FROM users").get()).toMatchObject({ email: "o@example.com", password_hash: "hash" });
     expect(raw.prepare("SELECT name, honeypot_field, email_enabled, retention_days FROM inboxes").get()).toMatchObject({
@@ -51,5 +51,26 @@ describe("schema", () => {
     const fresh = sqliteD1();
     await migrate(fresh.d1);
     for (const t of TABLES) expect(columns(raw, t), t).toEqual(columns(fresh.raw, t));
+  });
+
+  it("adds the key copies to a version 11 database without losing anything", async () => {
+    const { d1, raw } = sqliteD1();
+    await migrate(d1);
+    for (const column of ["ingest_key_sealed", "agent_key_sealed"]) raw.exec(`ALTER TABLE inboxes DROP COLUMN ${column}`);
+    raw.exec("ALTER TABLE users DROP COLUMN master_key_sealed");
+    raw.exec("UPDATE settings SET value = '11' WHERE key = 'schema_version'");
+    raw.exec("INSERT INTO users (id, email, created_at) VALUES ('u', 'o@example.com', 1)");
+    raw.exec("INSERT INTO inboxes (id, user_id, slug, name, ingest_key_hash, agent_key_hash, created_at) VALUES ('inb_1', 'u', 's', 'Kept', 'i', 'a', 1)");
+    raw.exec("INSERT INTO inbox_messages (id, inbox_id, content_type, payload, created_at, updated_at) VALUES ('msg_1', 'inb_1', 'text', 'hello', 1, 1)");
+    raw.exec("INSERT INTO destinations (id, inbox_id, type, name, summary, config, created_at) VALUES ('d', 'inb_1', 'ntfy', 'n', 's', 'c', 1)");
+
+    await migrate(d1);
+
+    expect(version(raw)).toBe("12");
+    for (const table of ["users", "inboxes", "inbox_messages", "destinations"]) {
+      expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get(), table).toMatchObject({ n: 1 });
+    }
+    expect(columns(raw, "inboxes")).toContain("agent_key_sealed");
+    expect(columns(raw, "users")).toContain("master_key_sealed");
   });
 });

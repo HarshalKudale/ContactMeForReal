@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { TagInput } from "@/components/tag-input";
 import { request, useApiMutation } from "@/lib/api";
 import { QUEUE_KEYS } from "@/lib/queue";
-import type { Filters, Inbox } from "@shared/types";
+import { DEFAULT_FILTERS, type Filters, type Inbox } from "@shared/types";
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
@@ -86,7 +86,8 @@ export function ProtectionTab({ inbox }: { inbox: Inbox }) {
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="maxlen">Longest field (characters)</FieldLabel>
-              <Input id="maxlen" type="number" min={1} max={20000} value={filters.maxFieldLength} onChange={(e) => patch({ maxFieldLength: Number(e.target.value) || 20000 })} />
+              <Input id="maxlen" type="number" min={1} max={DEFAULT_FILTERS.maxFieldLength} placeholder="No limit" value={filters.maxFieldLength === DEFAULT_FILTERS.maxFieldLength ? "" : filters.maxFieldLength}
+                onChange={(e) => patch({ maxFieldLength: Number(e.target.value) || DEFAULT_FILTERS.maxFieldLength })} />
             </Field>
             <Field>
               <FieldLabel htmlFor="maxlinks">Most links in a message</FieldLabel>

@@ -51,7 +51,7 @@ test("cloud: the owner invites someone, who gets their own space", async ({ page
   await ann.getByRole("main").getByRole("button", { name: "New inbox" }).click();
   await ann.getByLabel("Name").fill("Ann's queue");
   await ann.getByRole("button", { name: "Create inbox" }).click();
-  await ann.getByRole("button", { name: "Open inbox" }).click();
+  await expect(ann.getByRole("heading", { name: "It's empty" })).toBeVisible();
   await expect(ann.getByRole("heading", { name: "Ann's queue" })).toBeVisible();
   await shot(ann, "24-member");
 

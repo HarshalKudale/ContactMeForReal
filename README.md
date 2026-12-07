@@ -25,7 +25,11 @@ inbox as a **list** or as a four-column **Board** (drag a card, or use its menu)
 | **Ingest key** | Post messages, nothing else | `Authorization` header, or `?key=` in a URL or public HTML form |
 | **Agent key** | Post, read, claim, ack, reply | `Authorization` header only |
 
-Keys are shown once and stored only as hashes. *Settings → Connect* has ready snippets and replaces a leaked key.
+You can look both up at any time under *Settings → Keys*, and replace a leaked one there.
+
+A new inbox opens empty with a **Connect this inbox** button (later: **Connect** at the top of the inbox). That page has the
+snippets already filled in with the inbox's address and keys, one way of sending at a time: HTML form, your own code,
+automations (Zapier, Make, n8n), GitHub, a prompt to paste into an agent, and MCP.
 
 ## Sending to an inbox
 
@@ -53,6 +57,12 @@ listed websites.
 
 Responses: `201 {"ok":true,"id":"…"}` · `401` bad key · `403` website not allowed or Turnstile failed · `404` unknown inbox ·
 `413/415` too large or unknown type · `422` rejected by a filter (the message is safe to show a visitor) · `429` too many (+`Retry-After`).
+
+### GitHub issues
+
+In the repository, *Settings → Webhooks → Add webhook*: use `…/api/inboxes/INBOX_ID/messages?key=INGEST_KEY` as the Payload URL,
+`application/json` as the content type, leave *Secret* empty and choose the *Issues* event. Messages are named after the issue
+(pull requests and discussions too). GitHub's signature is not checked, so the key in the address is what protects it.
 
 ## Protecting a public form
 
@@ -142,7 +152,7 @@ curl $BASE/messages/MESSAGE_ID -H "Authorization: Bearer AGENT_KEY"
 
 ### MCP
 
-The endpoint is `https://YOUR-WORKER.workers.dev/mcp` (Streamable HTTP). Use an inbox's agent key for that one inbox, or create a **master key** (*Settings → Connect*) for all of them.
+The endpoint is `https://YOUR-WORKER.workers.dev/mcp` (Streamable HTTP). Use an inbox's agent key for that one inbox, or create a **master key** (*Connect → MCP* in any inbox) for all of them.
 
 ```json
 { "mcpServers": { "mailless": { "type": "http", "url": "https://YOUR-WORKER.workers.dev/mcp", "headers": { "Authorization": "Bearer KEY" } } } }
@@ -233,7 +243,10 @@ Pushing rebuilds your Worker, usually within a minute.
 
 Public form addresses can't be made secret: anything in a browser can be copied. That is why the ingest key can only post.
 
-- Keys and invites are stored as hashes; webhook secrets, alert credentials, Turnstile secrets and provider tokens are encrypted.
+- Requests are checked against hashes of the keys. An encrypted copy of each inbox key and master key is kept so you can look it
+  up in the dashboard; webhook secrets, alert credentials, Turnstile secrets and provider tokens are encrypted the same way. The
+  encryption key is in the same database, so someone who can read the whole database can read all of these. Invites are stored
+  only as hashes.
 - Accounts: salted PBKDF2 password hashes, HMAC-signed `HttpOnly; Secure; SameSite=Strict` sessions bound to the password hash,
   sign-in throttling, same-origin check on dashboard writes, strict CSP. Visitor IP addresses are only stored as a salted HMAC.
 - Messages are never turned into HTML: Markdown is formatted without it, only `http(s)` links are clickable, and images become

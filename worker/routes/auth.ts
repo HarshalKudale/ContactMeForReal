@@ -5,6 +5,7 @@ import { hashVisitor, randomToken, sha256Hex } from "../crypto";
 import { maybeRunMaintenance } from "../maintenance";
 import { NO_ACCOUNT_HASH, hashPassword, validateNewPassword, verifyPassword } from "../password";
 import { hit } from "../ratelimit";
+import { seal, unseal } from "../secret-box";
 import {
   OWNER_ID, acceptInvite, claimOwner, createInvite, getUser, getUserByEmail, listInvites, normalizeEmail, revokeInvite, setPassword,
 } from "../users";
@@ -155,19 +156,26 @@ authRoutes.delete("/invites/:id", async (c) => {
 
 // ---- MCP master key ------------------------------------------------------------------------
 
-/** Opens every one of the user's own inboxes over MCP. One at a time; shown once. */
+/** Opens every one of the user's own inboxes over MCP. One at a time. */
 authRoutes.get("/master-key", requireUser, async (c) => {
-  const row = await c.env.DB.prepare("SELECT master_key_hash FROM users WHERE id = ?").bind(c.get("user").id).first<{ master_key_hash: string | null }>();
-  return c.json({ ok: true, set: !!row?.master_key_hash });
+  const id = c.get("user").id;
+  const row = await c.env.DB.prepare("SELECT master_key_hash, master_key_sealed FROM users WHERE id = ?")
+    .bind(id)
+    .first<{ master_key_hash: string | null; master_key_sealed: string | null }>();
+  const key = row?.master_key_sealed ? await unseal(c.env, row.master_key_sealed, `key:${id}:master`) : null;
+  return c.json({ ok: true, set: !!row?.master_key_hash, key });
 });
 
 authRoutes.post("/master-key", requireUser, async (c) => {
+  const id = c.get("user").id;
   const key = `cmfr_${randomToken(32)}`;
-  await c.env.DB.prepare("UPDATE users SET master_key_hash = ? WHERE id = ?").bind(await sha256Hex(key), c.get("user").id).run();
+  await c.env.DB.prepare("UPDATE users SET master_key_hash = ?, master_key_sealed = ? WHERE id = ?")
+    .bind(await sha256Hex(key), await seal(c.env, key, `key:${id}:master`), id)
+    .run();
   return c.json({ ok: true, key }, 201);
 });
 
 authRoutes.delete("/master-key", requireUser, async (c) => {
-  await c.env.DB.prepare("UPDATE users SET master_key_hash = NULL WHERE id = ?").bind(c.get("user").id).run();
+  await c.env.DB.prepare("UPDATE users SET master_key_hash = NULL, master_key_sealed = NULL WHERE id = ?").bind(c.get("user").id).run();
   return c.json({ ok: true });
 });

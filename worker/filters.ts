@@ -26,7 +26,7 @@ export function normalizeFilters(input: unknown): Filters {
   return {
     requiredFields: list(f.requiredFields, 50, 64),
     allowedFields: list(f.allowedFields, 50, 64),
-    maxFieldLength: num(f.maxFieldLength, DEFAULT_FILTERS.maxFieldLength, 1, 20000),
+    maxFieldLength: num(f.maxFieldLength, DEFAULT_FILTERS.maxFieldLength, 1, 65536),
     maxLinks: typeof f.maxLinks === "number" ? num(f.maxLinks, 0, 0, 1000) : DEFAULT_FILTERS.maxLinks,
     blockedKeywords: list(f.blockedKeywords),
     blockedEmailDomains: list(f.blockedEmailDomains).map((d) => d.toLowerCase().replace(/^@/, "")),

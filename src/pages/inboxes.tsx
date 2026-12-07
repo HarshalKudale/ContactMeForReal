@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueries, useQueryClient } from "@tanstack/react-query";
-import { Inbox as InboxIcon, Kanban, List, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Inbox as InboxIcon, Kanban, List, Plug, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +40,7 @@ export default function InboxesPage() {
 
   return (
     <>
-      {inboxId ? <Queue key={inboxId} id={inboxId} params={params} set={set} /> : queues.isLoading ? <Skeleton className="m-4 h-40" /> : (
+      {inboxId ? <Queue key={inboxId} id={inboxId} params={params} set={set} /> : queues.isLoading ? <Skeleton className="m-4 h-40" /> : !first && (
         <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
           <InboxIcon className="size-10 text-muted-foreground/50" />
           <h1 className="text-lg font-medium">No inboxes yet</h1>
@@ -48,7 +48,7 @@ export default function InboxesPage() {
           <Button onClick={() => set({ new: "1" })}>New inbox</Button>
         </div>
       )}
-      <NewInboxDialog open={creating} onClose={() => set({ new: null })} onOpenInbox={(id) => navigate(`/inboxes/${id}`, { replace: true })} />
+      <NewInboxDialog open={creating} onClose={() => set({ new: null })} onCreated={(id) => navigate(`/inboxes/${id}`, { replace: true })} />
     </>
   );
 }
@@ -88,6 +88,8 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   const alertsFailing = (inbox.email_enabled && inbox.email_last_status === "failed") || destinations.some((d) => d.enabled && d.last_status === "failed");
   const { columns, counts } = reconcile(loaded, queue.data.counts, PAGE_SIZE);
   const current = results[STATUS_ORDER.indexOf(status)];
+  const empty = STATUS_ORDER.every((s) => counts[s] === 0);
+  const connect = `/inboxes/${id}/connect`;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -101,14 +103,26 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
         <Button variant="ghost" size="icon-sm" aria-label="Refresh" title="Refresh" onClick={() => QUEUE_KEYS.forEach((k) => void qc.invalidateQueries({ queryKey: k }))}>
           <RefreshCw className={cn(fetching && "animate-spin")} />
         </Button>
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={view} onValueChange={(v) => v && setView(v as "list" | "board")} aria-label="View">
-          <ToggleGroupItem value="list"><List />Inbox</ToggleGroupItem>
-          <ToggleGroupItem value="board"><Kanban />Board</ToggleGroupItem>
-        </ToggleGroup>
-        <Button variant="outline" size="sm" onClick={() => openSettings("connect")}><SlidersHorizontal />Settings</Button>
+        {!empty && (
+          <>
+            <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={view} onValueChange={(v) => v && setView(v as "list" | "board")} aria-label="View">
+              <ToggleGroupItem value="list"><List />Inbox</ToggleGroupItem>
+              <ToggleGroupItem value="board"><Kanban />Board</ToggleGroupItem>
+            </ToggleGroup>
+            <Button asChild variant="outline" size="sm"><Link to={connect}><Plug />Connect</Link></Button>
+          </>
+        )}
+        <Button variant="outline" size="sm" onClick={() => openSettings("general")}><SlidersHorizontal />Settings</Button>
       </div>
 
-      {view === "board" ? (
+      {empty ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <InboxIcon className="mb-2 size-10 text-muted-foreground/50" />
+          <h2 className="text-lg font-medium">It's empty</h2>
+          <p className="text-sm text-muted-foreground">Connect this inbox to start receiving</p>
+          <Button asChild className="mt-2"><Link to={connect}><Plug />Connect this inbox</Link></Button>
+        </div>
+      ) : view === "board" ? (
         <div className="min-h-0 flex-1">
           <Board columns={columns} counts={counts} onOpen={(m) => set({ m })} onMove={(mid, s) => move.mutate({ id: mid, status: s }, { onError: (e) => toast.error(e.message) })} />
         </div>
@@ -119,7 +133,7 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
               {STATUS_ORDER.map((s) => <TabsTrigger key={s} value={s}>{TAB_LABEL[s]} <span className="text-muted-foreground tabular-nums">{countLabel(counts[s])}</span></TabsTrigger>)}
             </TabsList>
           </Tabs>
-          <MessageList messages={columns[status]} loading={current.isLoading} status={status} total={counts[status]} onOpen={(m) => set({ m })} onSettings={() => openSettings("connect")} />
+          <MessageList messages={columns[status]} loading={current.isLoading} status={status} total={counts[status]} onOpen={(m) => set({ m })} />
         </>
       )}
 
@@ -129,7 +143,7 @@ function Queue({ id, params, set }: { id: string; params: URLSearchParams; set: 
   );
 }
 
-function MessageList({ messages, loading, status, total, onOpen, onSettings }: { messages: Message[]; loading: boolean; status: QueueStatus; total: number; onOpen: (id: string) => void; onSettings: () => void }) {
+function MessageList({ messages, loading, status, total, onOpen }: { messages: Message[]; loading: boolean; status: QueueStatus; total: number; onOpen: (id: string) => void }) {
   const now = useNow();
   if (loading) return <Skeleton className="m-3 h-24" />;
   if (messages.length === 0) {
@@ -137,7 +151,6 @@ function MessageList({ messages, loading, status, total, onOpen, onSettings }: {
       <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
         <InboxIcon className="size-9 text-muted-foreground/50" />
         <p className="font-medium">No {TAB_LABEL[status].toLowerCase()} messages</p>
-        {status === "unread" && <Button variant="outline" size="sm" onClick={onSettings}>How to send one</Button>}
       </div>
     );
   }

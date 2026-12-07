@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SecretLine, Snippets } from "@/components/inbox/connect";
+import { ConfirmDialog, type Confirm } from "@/components/inbox/confirm-dialog";
+import { CopyLine, InboxKeys } from "@/components/inbox/keys";
 import { DestinationsSection } from "@/components/inbox/destinations-section";
 import { Download } from "@/components/inbox/download";
 import { EmailCard } from "@/components/inbox/email-card";
@@ -17,7 +18,7 @@ import { fmtTime, request, useApiMutation, useSession } from "@/lib/api";
 import { QUEUE_KEYS } from "@/lib/queue";
 import type { Destination, Inbox } from "@shared/types";
 
-export const SETTINGS_TABS = [["connect", "Connect"], ["alerts", "Alerts"], ["protection", "Protection"], ["webhook", "Webhook"], ["general", "General"]] as const;
+export const SETTINGS_TABS = [["general", "General"], ["keys", "Keys"], ["alerts", "Alerts"], ["protection", "Protection"], ["webhook", "Outgoing webhook"]] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 
 /** `tab` null means closed. It lives in the address, so connecting an email provider can bring you straight back. */
@@ -37,7 +38,10 @@ export function SettingsDialog({ inbox, destinations, defaultRetention, tab, onT
             <TabsList className="h-auto! max-w-full flex-wrap justify-start">
               {SETTINGS_TABS.map(([value, label]) => <TabsTrigger key={value} value={value} className="h-7 flex-none">{label}</TabsTrigger>)}
             </TabsList>
-            <TabsContent value="connect"><Connect inbox={inbox} /></TabsContent>
+            <TabsContent value="keys" className="space-y-6">
+              <InboxKeys inboxId={inbox.id} />
+              <p className="border-t pt-4"><Link className="underline underline-offset-4" to={`/inboxes/${inbox.id}/connect`}>See how to connect this inbox</Link></p>
+            </TabsContent>
             <TabsContent value="alerts" className="space-y-6">
               {owner && <EmailCard inbox={inbox} />}
               <section className={owner ? "space-y-3 border-t pt-4" : "space-y-3"}>
@@ -55,63 +59,7 @@ export function SettingsDialog({ inbox, destinations, defaultRetention, tab, onT
   );
 }
 
-type Confirm = { title: string; text: string; action: string; run: () => void } | null;
-
-function ConfirmDialog({ confirm, onClose }: { confirm: Confirm; onClose: () => void }) {
-  return (
-    <AlertDialog open={!!confirm} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>{confirm?.title}</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={confirm?.run}>{confirm?.action}</AlertDialogAction></AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
 const failed = (e: unknown) => toast.error((e as Error).message);
-
-function Connect({ inbox }: { inbox: Inbox }) {
-  const [keys, setKeys] = useState<{ ingest?: string; agent?: string; master?: string }>({});
-  const [confirm, setConfirm] = useState<Confirm>(null);
-  const rotate = useApiMutation((which: "ingest" | "agent") => request<{ key: string }>(`/api/inboxes/${inbox.id}/rotate-key`, { method: "POST", body: { which } }));
-  const master = useQuery<{ set: boolean }>({ queryKey: ["master-key"], queryFn: () => request("/api/auth/master-key") });
-  const makeMaster = useApiMutation(() => request<{ key: string }>("/api/auth/master-key", { method: "POST" }), [["master-key"]]);
-  const revokeMaster = useApiMutation(() => request("/api/auth/master-key", { method: "DELETE" }), [["master-key"]]);
-
-  const replace = (which: "ingest" | "agent") =>
-    setConfirm({
-      title: `Replace the ${which} key?`,
-      text: "The current key stops working immediately, so anything using it has to be updated.",
-      action: "Replace key",
-      run: () => void rotate.mutateAsync(which).then((r) => setKeys((k) => ({ ...k, [which]: r.key }))).catch(failed),
-    });
-  const newMaster = () => void makeMaster.mutateAsync(undefined as never).then((r) => setKeys((k) => ({ ...k, master: r.key }))).catch(failed);
-
-  return (
-    <div className="min-w-0 space-y-4">
-      <p className="text-muted-foreground">Keys are only shown when they are made. Replace one to see a new key here.</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => replace("ingest")}>New ingest key</Button>
-        <Button variant="outline" size="sm" onClick={() => replace("agent")}>New agent key</Button>
-      </div>
-      {keys.ingest && <SecretLine label="Ingest key" value={keys.ingest} />}
-      {keys.agent && <SecretLine label="Agent key" value={keys.agent} />}
-      <Snippets inboxId={inbox.id} honeypot={inbox.honeypot_field} ingestKey={keys.ingest} agentKey={keys.agent} />
-      <div className="space-y-2 border-t pt-4">
-        <h3 className="font-medium">Master key</h3>
-        <p className="text-muted-foreground">Opens all your inboxes over MCP, so one agent can hand work between them. {master.data?.set ? "One is active." : "None yet."}</p>
-        {keys.master && <SecretLine label="Master key" value={keys.master} />}
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => (master.data?.set
-            ? setConfirm({ title: "Replace the master key?", text: "The current master key stops working immediately.", action: "Replace key", run: newMaster })
-            : newMaster())}>{master.data?.set ? "Replace master key" : "Create master key"}</Button>
-          {master.data?.set && <Button variant="ghost" size="sm" onClick={() => void revokeMaster.mutateAsync(undefined as never).then(() => setKeys((k) => ({ ...k, master: undefined }))).catch(failed)}>Revoke</Button>}
-        </div>
-      </div>
-      <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
-    </div>
-  );
-}
 
 const EVENTS = [["message.created", "A message arrives"], ["message.replied", "Someone replies"]] as const;
 
@@ -162,7 +110,7 @@ function Webhook({ inbox }: { inbox: Inbox }) {
           {inbox.forward_secret_set && <Button type="button" variant="ghost" size="sm" onClick={() => void apply({ forward_secret: "" }, "Secret removed").then(() => setGenerated(null))}>Remove secret</Button>}
         </div>
       </Field>
-      {generated && <SecretLine label="Signing secret" value={generated} />}
+      {generated && <CopyLine label="Secret" value={generated} />}
       {inbox.forward_last_at && (
         <p className={inbox.forward_last_status === "failed" ? "text-destructive" : "text-muted-foreground"}>
           Last delivery {fmtTime(inbox.forward_last_at)}: {inbox.forward_last_status === "failed" ? inbox.forward_last_error : "delivered"}

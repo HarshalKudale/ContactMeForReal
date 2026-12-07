@@ -21,13 +21,14 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
   await page.getByRole("main").getByRole("button", { name: "New inbox" }).click();
   await page.getByLabel("Name").fill("Support triage");
   await page.getByRole("button", { name: "Create inbox" }).click();
-  await expect(page.getByRole("heading", { name: "Support triage is ready" })).toBeVisible();
-  const ingest = (await page.getByTestId("secret-Ingest key").textContent())!;
-  const agent = (await page.getByTestId("secret-Agent key").textContent())!;
-  await shot(page, "02-keys");
-  await page.getByRole("button", { name: "Open inbox" }).click();
-  await expect(page).toHaveURL(/\/inboxes\/inb_/);
-  const box: Box = { id: new URL(page.url()).pathname.split("/").pop()!, slug: "support-triage", ingest, agent };
+  // straight into the new, empty inbox
+  await expect(page).toHaveURL(/\/inboxes\/inb_[^/?]+$/);
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "It's empty" })).toBeVisible();
+  const id = new URL(page.url()).pathname.split("/").pop()!;
+  const { ingest_key: ingest, agent_key: agent } = await (await request.get(`/api/inboxes/${id}/keys`)).json();
+  const box: Box = { id, slug: "support-triage", ingest, agent };
+  await shot(page, "02-new-inbox");
 
   // ---- messages arrive while the page is open ----
   await send(request, box, { title: "Refund request", email: "ada@example.com", amount: 42, tags: ["billing", "urgent"] });
@@ -117,17 +118,16 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
 
   // ---- settings ----
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(drawer(page)).toContainText("<INGEST_KEY>");
-  await shot(page, "07-settings-connect");
-  await drawer(page).getByRole("button", { name: "New ingest key" }).click();
+  await drawer(page).getByRole("tab", { name: "Keys" }).click();
+  await expect(drawer(page).getByTestId("copy-Ingest key")).toHaveText(ingest);
+  await expect(drawer(page).getByTestId("copy-Agent key")).toHaveText(agent);
+  await shot(page, "07-settings-keys");
+  await drawer(page).getByRole("button", { name: "Replace ingest key" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Replace key" }).click();
-  const rotated = (await drawer(page).getByTestId("secret-Ingest key").textContent())!;
-  expect(rotated).not.toBe(ingest);
-  await expect(drawer(page)).not.toContainText("<INGEST_KEY>");
-  await drawer(page).getByRole("button", { name: "Create master key" }).click();
-  await expect(drawer(page).getByTestId("secret-Master key")).toBeVisible();
+  await expect(drawer(page).getByTestId("copy-Ingest key")).not.toHaveText(ingest);
+  const rotated = (await drawer(page).getByTestId("copy-Ingest key").textContent())!;
 
-  await drawer(page).getByRole("tab", { name: "Webhook" }).click();
+  await drawer(page).getByRole("tab", { name: "Outgoing webhook" }).click();
   await drawer(page).getByLabel("Send to (https)").fill("http://insecure.example.com");
   await drawer(page).getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText("Use an https:// address")).toBeVisible();
@@ -135,8 +135,8 @@ test("inbox: create, read, reply, board, settings", async ({ page }) => {
   await drawer(page).getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText("Webhook saved")).toBeVisible();
   await send(request, { ...box, ingest: rotated }, { title: "Triggers the webhook" });
-  await drawer(page).getByRole("tab", { name: "Connect" }).click();
-  await drawer(page).getByRole("tab", { name: "Webhook" }).click();
+  await drawer(page).getByRole("tab", { name: "Keys" }).click();
+  await drawer(page).getByRole("tab", { name: "Outgoing webhook" }).click();
   await expect(drawer(page)).toContainText("delivered");
   await shot(page, "08-settings-webhook");
 
@@ -253,8 +253,12 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   await expect.poll(async () => (await sinkHits(request)).filter((h) => h.url === "/emails" && h.body.includes("From the website")).length).toBe(1);
   await expect.poll(async () => (await sinkHits(request)).filter((h) => h.body.includes(topic) && h.body.includes("From the website")).length).toBe(1);
 
-  await tab("Connect");
-  await expect(settings).toContainText(`name="_gotcha"`);
+  await page.goto(`/inboxes/${box.id}/connect?via=github`);
+  await expect(page.getByRole("main").last()).toContainText("required fields turned on");
+  await page.goto(`/inboxes/${box.id}/connect?via=form`);
+  await expect(page.getByRole("main").last()).toContainText(`name="_gotcha"`);
+  await expect(page.getByRole("main").last()).toContainText(SINK);
+  await page.goto(`/inboxes/${box.id}?settings=general`);
 
   // ---- auto-delete and download ----
   await tab("General");

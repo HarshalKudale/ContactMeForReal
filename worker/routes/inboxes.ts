@@ -20,7 +20,7 @@ import {
   setStatus, withReplies, type ContentType, type InboxRow, type MessageRow, type SenderType,
 } from "../queue";
 import { hit } from "../ratelimit";
-import { seal } from "../secret-box";
+import { seal, unseal } from "../secret-box";
 import { getDefaultRetention } from "../settings";
 import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "../webhook";
 
@@ -32,6 +32,7 @@ import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "..
  *   GET    /api/inboxes/:inboxId                 one inbox, its settings and chat alerts (signed in)
  *   PATCH  /api/inboxes/:inboxId                 name, lease, webhook, spam protection, retention, email copies
  *   DELETE /api/inboxes/:inboxId                 delete it and everything in it (signed in)
+ *   GET    /api/inboxes/:inboxId/keys            both keys (signed in)
  *   POST   /api/inboxes/:inboxId/rotate-key      replace the ingest or agent key (signed in)
  *   .../destinations[/:id[/test]]                chat and push alerts (signed in)
  *   POST   /api/inboxes/:inboxId/email/test      send a sample email copy (owner)
@@ -43,8 +44,9 @@ import { FORWARD_EVENTS, eventsOf, parseForwardUrl, sealForwardSecret } from "..
  *   POST   /api/messages/:id/ack | /nack | /replies
  *   PATCH  /api/messages/:id                     set the status by hand (signed in)
  *
- * Each inbox has two keys, stored as SHA-256 hashes. The **ingest key** can only post, so it is the one that may sit in a
- * URL or a public HTML form (`?key=`). The **agent key** reads and works the queue and is only accepted in a header.
+ * Each inbox has two keys. Requests are checked against SHA-256 hashes; an encrypted copy lets the owner see them again.
+ * The **ingest key** can only post, so it is the one that may sit in a URL or a public HTML form (`?key=`). The **agent
+ * key** reads and works the queue and is only accepted in a header.
  */
 export const inboxRoutes = new Hono<{ Bindings: Env }>();
 export const messageRoutes = new Hono<{ Bindings: Env }>();
@@ -58,6 +60,9 @@ const PER_VISITOR_PER_MINUTE = 20;
 const deferOf = (c: Ctx) => (work: Promise<unknown>) => c.executionCtx.waitUntil(work);
 
 const newKey = () => `cmfr_${randomToken(32)}`;
+
+type KeyKind = "ingest" | "agent";
+const sealKey = (env: Env, inboxId: string, which: KeyKind, key: string) => seal(env, key, `key:${inboxId}:${which}`);
 
 function publicInbox(r: InboxRow) {
   return {
@@ -167,13 +172,14 @@ inboxRoutes.post("/", requireUser, async (c) => {
   const agent_key = newKey();
   const id = newId("inb");
   const res = await c.env.DB.prepare(
-    `INSERT INTO inboxes (id, user_id, slug, name, description, ingest_key_hash, agent_key_hash, default_lease_seconds, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, slug) DO NOTHING`,
+    `INSERT INTO inboxes (id, user_id, slug, name, description, ingest_key_hash, agent_key_hash, ingest_key_sealed, agent_key_sealed,
+       default_lease_seconds, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, slug) DO NOTHING`,
   )
-    .bind(id, c.get("user").id, slug, name, description, await sha256Hex(ingest_key), await sha256Hex(agent_key), lease, Date.now())
+    .bind(id, c.get("user").id, slug, name, description, await sha256Hex(ingest_key), await sha256Hex(agent_key),
+      await sealKey(c.env, id, "ingest", ingest_key), await sealKey(c.env, id, "agent", agent_key), lease, Date.now())
     .run();
   if (!res.meta.changes) throw new QueueError(409, "slug_taken", `You already have an inbox with the slug "${slug}"`, "slug");
-  // The only time the keys are ever shown.
   return c.json({ ok: true, inbox: publicInbox((await getInbox(c.env, id))!), ingest_key, agent_key }, 201);
 });
 
@@ -285,10 +291,17 @@ inboxRoutes.post("/:inboxId/rotate-key", requireUser, async (c) => {
   const which = (await jsonBody(c)).which;
   if (which !== "ingest" && which !== "agent") throw new QueueError(400, "validation", "which must be ingest or agent", "which");
   const key = newKey();
-  await c.env.DB.prepare(`UPDATE inboxes SET ${which === "ingest" ? "ingest_key_hash" : "agent_key_hash"} = ? WHERE id = ?`)
-    .bind(await sha256Hex(key), inbox.id)
+  await c.env.DB.prepare(`UPDATE inboxes SET ${which}_key_hash = ?, ${which}_key_sealed = ? WHERE id = ?`)
+    .bind(await sha256Hex(key), await sealKey(c.env, inbox.id, which, key), inbox.id)
     .run();
   return c.json({ ok: true, which, key }, 201);
+});
+
+/** Both keys, for the dashboard only. Null for a key made before copies were kept: replacing it fills it in. */
+inboxRoutes.get("/:inboxId/keys", requireUser, async (c) => {
+  const inbox = await ownInbox(c);
+  const open = (sealed: string | null, which: KeyKind) => (sealed ? unseal(c.env, sealed, `key:${inbox.id}:${which}`) : null);
+  return c.json({ ok: true, ingest_key: await open(inbox.ingest_key_sealed, "ingest"), agent_key: await open(inbox.agent_key_sealed, "agent") });
 });
 
 // ---- chat and push alerts -------------------------------------------------------------------
