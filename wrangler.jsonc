@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "mailless",
+	"name": "ticketboard-temp",
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-12-01",
 	"upload_source_maps": true,
@@ -17,7 +17,7 @@
 	"d1_databases": [
 		{
 			"binding": "DB",
-			"database_name": "mailless-db"
+			"database_name": "ticketboard-temp-db"
 		}
 	],
 	"send_email": [

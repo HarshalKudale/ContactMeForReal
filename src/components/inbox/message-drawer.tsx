@@ -15,7 +15,7 @@ import { leaseLabel, QUEUE_KEYS, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow,
 import { cn } from "@/lib/utils";
 import type { QueueStatus } from "@shared/types";
 
-const NAME_KEY = "mailless-reply-name";
+const NAME_KEY = "ticketboard-reply-name";
 
 export function MessageDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
   return (

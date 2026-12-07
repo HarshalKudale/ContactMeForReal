@@ -178,7 +178,7 @@ export function buildRequest(type: DestinationType, cfg: DestinationConfig, n: N
       const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: head } }];
       const fields = n.fields.slice(0, 8).map(([k, v]) => ({ type: "mrkdwn", text: clip(`*${slackEscape(clip(k, 40))}*\n${slackEscape(clip(v, 200))}`, 300) }));
       if (fields.length) blocks.push({ type: "section", fields });
-      blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `${slackEscape(clip(n.inbox, 80))} · <${n.url}|Open in MailLess>` }] });
+      blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `${slackEscape(clip(n.inbox, 80))} · <${n.url}|Open in TicketBoard>` }] });
       // `text` is what notifications and screen readers show, so it carries the content too.
       return { url: (cfg as { url: string }).url, init: { method: "POST", headers: json(), body: JSON.stringify({ text: slackEscape(clip(`${n.title}${n.body ? " — " + n.body : ""}`, 300)), blocks }) } };
     }

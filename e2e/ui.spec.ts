@@ -268,7 +268,7 @@ test("alerts, form protection, auto-delete and download", async ({ page }) => {
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   const [file] = await Promise.all([page.waitForEvent("download"), settings.getByRole("button", { name: "Download" }).click()]);
   const csv = await readFile((await file.path())!, "utf8");
-  expect(file.suggestedFilename()).toMatch(/^mailless-contact-form-.*\.csv$/);
+  expect(file.suggestedFilename()).toMatch(/^ticketboard-contact-form-.*\.csv$/);
   expect(csv).toContain("From the website");
   expect(csv).not.toContain("bot@example.com");
   await shot(page, "32-general");

@@ -13,7 +13,7 @@ import { NavUser } from "@/components/nav-user";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useQueues } from "@/lib/queue";
 
-export const BRAND = "MailLess";
+export const BRAND = "TicketBoard";
 
 const titles: [RegExp, string][] = [[/^\/inboxes/, "Inboxes"], [/^\/settings/, "Account settings"]];
 

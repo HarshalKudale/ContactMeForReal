@@ -50,7 +50,7 @@ beforeEach(async () => {
 describe("mcp transport", () => {
   it("speaks the initialize handshake of older clients", async () => {
     const init = await rpc(a.agent, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
-    expect(init.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "mailless" } });
+    expect(init.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "ticketboard" } });
     expect((await rpc(a.agent, "initialize", { protocolVersion: "1999-01-01" })).body.result.protocolVersion).toBe("2025-11-25");
     const note = await http("/mcp", { method: "POST", headers: { Authorization: `Bearer ${a.agent}` }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
     expect(note.status).toBe(202);

@@ -6,7 +6,7 @@ import { OWNER_ID, ensureOwnerRow, getUser, type UserRow } from "./users";
 import type { SessionInfo } from "../shared/types";
 import { VERSION } from "./env";
 
-const COOKIE = "mailless_session";
+const COOKIE = "ticketboard_session";
 const SESSION_TTL_S = 60 * 60 * 24 * 7;
 
 /** access: Cloudflare Access in front. password: accounts exist. setup: nobody has created the owner account yet. */

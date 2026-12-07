@@ -1,14 +1,14 @@
 <div align="center">
 
-# MailLess
+# TicketBoard
 
 **One inbox for your contact forms, webhooks, scripts and AI agents. No email account in the middle.**
 Anything that can POST to a URL lands in your own Cloudflare account. You read it in a dashboard, agents claim it over REST or MCP,
 and email or chat alerts are optional.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/mailless)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/ticketboard-temp)
 
-<img src="docs/board-light.png" alt="A MailLess inbox as a board" width="49%"> <img src="docs/board-dark.png" alt="The same board in dark mode" width="49%">
+<img src="docs/board-light.png" alt="A TicketBoard inbox as a board" width="49%"> <img src="docs/board-dark.png" alt="The same board in dark mode" width="49%">
 
 </div>
 
@@ -103,13 +103,13 @@ An alert never affects the sender. A failing one is flagged on the inbox with th
 
 #### With Resend
 
-1. **Connect Resend** (*Account settings → Resend*). Click **Create API key on Resend**, paste the key and it is checked by itself. Use *Full access* so MailLess can list your domains; a *Sending access* key also works, you just type the sender domain yourself. A `RESEND_API_KEY` Worker secret works too and takes precedence.
+1. **Connect Resend** (*Account settings → Resend*). Click **Create API key on Resend**, paste the key and it is checked by itself. Use *Full access* so TicketBoard can list your domains; a *Sending access* key also works, you just type the sender domain yourself. A `RESEND_API_KEY` Worker secret works too and takes precedence.
 2. **From:** pick a domain that is verified in your Resend account (domains that aren't are marked, with a link to verify them) and a sender name.
 3. **To:** any address. Resend doesn't need recipients verified one by one, so there is no verify step.
 
 #### Cloudflare plan
 
-**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, MailLess assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the inbox's *Settings → Alerts* says what to fix.
+**Which plan are you on?** Under *Account settings → Cloudflare → Your Cloudflare plan* you can pick *Automatic*, *Workers Free* or *Workers Paid*. Automatic asks Cloudflare what the connected account is on; Cloudflare doesn't document a stable way to read that, so it is a best-effort hint, and when it can't tell, TicketBoard assumes Free (the cautious side: it only costs a verification step). Your choice always wins. If a send is refused because an address isn't verified, the inbox's *Settings → Alerts* says what to fix.
 
 > Free plan: sends to verified destination addresses are free and don't count against Email Sending quotas. Sending to *any other* recipient needs Workers Paid.
 
@@ -155,7 +155,7 @@ curl $BASE/messages/MESSAGE_ID -H "Authorization: Bearer AGENT_KEY"
 The endpoint is `https://YOUR-WORKER.workers.dev/mcp` (Streamable HTTP). Use an inbox's agent key for that one inbox, or create a **master key** (*Connect → MCP* in any inbox) for all of them.
 
 ```json
-{ "mcpServers": { "mailless": { "type": "http", "url": "https://YOUR-WORKER.workers.dev/mcp", "headers": { "Authorization": "Bearer KEY" } } } }
+{ "mcpServers": { "ticketboard": { "type": "http", "url": "https://YOUR-WORKER.workers.dev/mcp", "headers": { "Authorization": "Bearer KEY" } } } }
 ```
 
 Tools: `list_inboxes`, `list_messages`, `get_message`, `claim_next_message`, `reply_to_message`, `ack_message`, `nack_message`, `send_message`.
@@ -186,7 +186,7 @@ One quick retry on a server error, no redirects, no queue of missed deliveries (
 ### Deploy from your terminal
 
 ```bash
-git clone https://github.com/HarshalKudale/mailless && cd mailless
+git clone https://github.com/HarshalKudale/ticketboard-temp && cd ticketboard-temp
 npm install
 npx wrangler login
 npm run build && npm run deploy      # creates the D1 database on the first deploy
@@ -206,7 +206,7 @@ Then open the Worker URL and create your account. Tables are created and upgrade
 | Instance settings and email copies | You | The owner only |
 | Cloudflare Access | Supported | Ignored (accounts are the gate) |
 
-**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Invites*. Each link works once, only for the email it was made for, and expires after 7 days. MailLess sends no email for this, so you pass the link on yourself.
+**Cloud mode:** add the Worker variable `APP_MODE` = `cloud`, open the site and create the owner account, then make invites under *Account settings → Invites*. Each link works once, only for the email it was made for, and expires after 7 days. TicketBoard sends no email for this, so you pass the link on yourself.
 
 Set `ADMIN_EMAIL` (either mode) and only that address can create the first account.
 
@@ -228,12 +228,12 @@ It downloads the latest version, lays it over your files, and keeps your Worker 
 
 ```
 git diff
-git add -A && git commit -m "Update MailLess" && git push
+git add -A && git commit -m "Update TicketBoard" && git push
 ```
 
 Pushing rebuilds your Worker, usually within a minute.
 
-- **First time on an older copy:** if `npm run update` says the command doesn't exist, run this once instead, from your project folder: `curl -fsSL https://raw.githubusercontent.com/HarshalKudale/mailless/main/scripts/update.mjs | node -`
+- **First time on an older copy:** if `npm run update` says the command doesn't exist, run this once instead, from your project folder: `curl -fsSL https://raw.githubusercontent.com/HarshalKudale/ticketboard-temp/main/scripts/update.mjs | node -`
 - **See what would change first:** `npm run update -- --dry-run`
 - **Your own edits:** files from the template are replaced by the latest version, and files that no longer exist upstream are removed. `git diff` shows exactly what changed, and `git checkout -- <file>` puts a file back. Keep customisations small, or in files the template doesn't have.
 - **What it never touches:** `.github/`, `.dev.vars`, `node_modules`, and your Worker name and database in `wrangler.jsonc`.

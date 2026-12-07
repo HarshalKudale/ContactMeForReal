@@ -50,7 +50,7 @@ export async function signBody(secret: string, timestamp: string, body: string):
 async function deliver(env: Env, inbox: InboxRow, event: ForwardEvent, body: string): Promise<string | null> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "User-Agent": "MailLess-Webhook",
+    "User-Agent": "TicketBoard-Webhook",
     "X-Inbox-Event": event,
     "X-Inbox-Delivery": crypto.randomUUID(),
     "X-Inbox-Timestamp": String(Math.floor(Date.now() / 1000)),

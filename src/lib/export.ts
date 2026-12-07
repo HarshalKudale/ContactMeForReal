@@ -30,7 +30,7 @@ export async function exportMessages(o: {
   const text = o.format === "csv" ? buildCsv(rows) : buildJson(rows);
   const blob = new Blob([text], { type: o.format === "csv" ? "text/csv;charset=utf-8" : "application/json" });
   const name = (o.inboxes.length === 1 ? o.inboxes[0].name : "all").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "inbox";
-  const filename = `mailless-${name}-${new Date().toISOString().slice(0, 10)}.${o.format}`;
+  const filename = `ticketboard-${name}-${new Date().toISOString().slice(0, 10)}.${o.format}`;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;

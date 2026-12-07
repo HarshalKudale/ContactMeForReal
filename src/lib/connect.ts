@@ -34,13 +34,13 @@ export const fetchSnippet = (t: Target) => `await fetch("${postUrl(t)}", {
   body: JSON.stringify({ title: "Hello", message: "From my app" }),
 });`;
 
-export const mcpName = (t: Target) => `mailless-${t.slug}`;
+export const mcpName = (t: Target) => `ticketboard-${t.slug}`;
 export const mcpCommand = (t: Target, key: string) => `claude mcp add --transport http ${mcpName(t)} ${t.base}/mcp \\
   --header "Authorization: Bearer ${key}"`;
 export const mcpConfig = (t: Target, key: string) =>
   JSON.stringify({ mcpServers: { [mcpName(t)]: { type: "http", url: `${t.base}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }, null, 2);
 
-export const agentPrompt = (t: Target) => `You have access to a MailLess inbox called "${t.name}". Use it to send me messages and to work through the messages waiting in it.
+export const agentPrompt = (t: Target) => `You have access to a TicketBoard inbox called "${t.name}". Use it to send me messages and to work through the messages waiting in it.
 
 API base: ${t.base}/api
 Inbox ID: ${t.id}

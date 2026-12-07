@@ -21,7 +21,7 @@ const TYPES: { value: DestinationType; title: string; hint: string }[] = [
 const TYPE_ICON: Record<DestinationType, typeof Send> = { discord: MessageSquare, slack: MessageSquare, telegram: Send, ntfy: BellRing };
 
 /** An ntfy.sh topic is public: anyone who knows the name can read it, so the name is the password. */
-const newTopic = () => "mailless-" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("");
+const newTopic = () => "ticketboard-" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("");
 
 /** In the page rather than a popup: its fields change with the service picked and with the conditions added. */
 function AddForm({ inboxId, onClose }: { inboxId: string; onClose: () => void }) {

@@ -40,7 +40,7 @@ export function composeSubmission(input: {
         `<td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:14px;color:#111827;white-space:pre-wrap;word-break:break-word">${escapeHtml(v)}</td></tr>`,
     )
     .join("");
-  const footerBits = [`Inbox: ${escapeHtml(input.inbox)}`, `Received: ${escapeHtml(when)}`, `<a href="${escapeHtml(input.url)}" style="color:#9ca3af">Open in MailLess</a>`];
+  const footerBits = [`Inbox: ${escapeHtml(input.inbox)}`, `Received: ${escapeHtml(when)}`, `<a href="${escapeHtml(input.url)}" style="color:#9ca3af">Open in TicketBoard</a>`];
 
   const html =
     `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">` +

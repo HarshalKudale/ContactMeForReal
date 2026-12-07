@@ -13,7 +13,7 @@ const KEYS_PAGE = "https://resend.com/api-keys";
 const looksWhole = (k: string) => k.startsWith("re_") && k.length >= 30;
 
 function Domains({ list, readable }: { list: ResendDomain[]; readable: boolean }) {
-  if (!readable) return <p className="text-sm text-muted-foreground">This key can only send email, so MailLess can't list your domains. You'll type the sender domain when you set up an inbox, which works fine.</p>;
+  if (!readable) return <p className="text-sm text-muted-foreground">This key can only send email, so TicketBoard can't list your domains. You'll type the sender domain when you set up an inbox, which works fine.</p>;
   if (list.length === 0) return <p className="text-sm text-muted-foreground">No domains yet. Add and verify one in <a className="underline underline-offset-4" href="https://resend.com/domains" target="_blank" rel="noreferrer">Resend</a>; you can only send from verified domains.</p>;
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -112,7 +112,7 @@ export function ResendConnect({ returnTo }: { returnTo: string | null }) {
     <div className="space-y-5">
       {instance?.instance.resend.unreadable && <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">The saved key can't be read any more. Create a new one.</div>}
       <ol className="space-y-2 text-sm">
-        {["Click Create API key. Resend opens in a new tab.", "Name it, choose Full access (so MailLess can list your domains) or Sending access, and create it.", "Copy the key and paste it here."].map((t, i) => (
+        {["Click Create API key. Resend opens in a new tab.", "Name it, choose Full access (so TicketBoard can list your domains) or Sending access, and create it.", "Copy the key and paste it here."].map((t, i) => (
           <li key={t} className="flex items-start gap-3"><span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{i + 1}</span><span className="pt-0.5">{t}</span></li>
         ))}
       </ol>

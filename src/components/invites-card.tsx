@@ -34,7 +34,7 @@ export function InvitesCard() {
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Invites</CardTitle>
-        <CardDescription>Only invited people can create an account. MailLess sends no email: copy the link and send it yourself. It works once and expires after 7 days.</CardDescription>
+        <CardDescription>Only invited people can create an account. TicketBoard sends no email: copy the link and send it yourself. It works once and expires after 7 days.</CardDescription>
       </CardHeader>
       <CardContent className="max-w-xl space-y-4">
         <form onSubmit={submit} noValidate>

@@ -9,7 +9,7 @@ import { countLabel, leaseLabel, STATUS_DOT, STATUS_LABEL, STATUS_ORDER, useNow 
 import { cn } from "@/lib/utils";
 import type { Message, QueueStatus } from "@shared/types";
 
-const DRAG_TYPE = "application/x-mailless-message";
+const DRAG_TYPE = "application/x-ticketboard-message";
 
 /** The four statuses as columns. Cards move by dragging, or with the card's menu. */
 export function Board({ columns, counts, names, onOpen, onMove }: {

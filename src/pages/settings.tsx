@@ -82,7 +82,7 @@ function OwnerSettings({ cloud }: { cloud: boolean }) {
   const tab: Tab = sections.find((s) => s.value === params.get("tab"))?.value ?? "general";
   return (
     <>
-      <PageHeader title="Account settings" description={`Applies to the whole MailLess instance (v${data?.version}). Each inbox has its own settings.`} />
+      <PageHeader title="Account settings" description={`Applies to the whole TicketBoard instance (v${data?.version}). Each inbox has its own settings.`} />
       <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
         <SectionNav label="Settings sections" param="tab" current={tab} sections={sections} />
 
@@ -118,7 +118,7 @@ function OwnerSettings({ cloud }: { cloud: boolean }) {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-base">Cloudflare connection <Badge variant="outline" className="font-normal">optional</Badge></CardTitle>
-                  <CardDescription>Only needed for email copies. It lets MailLess see your domains, send from one of them, and verify the addresses that receive copies. Inboxes work without it.</CardDescription>
+                  <CardDescription>Only needed for email copies. It lets TicketBoard see your domains, send from one of them, and verify the addresses that receive copies. Inboxes work without it.</CardDescription>
                 </CardHeader>
                 <CardContent><CloudflareConnect returnTo={returnTo} /></CardContent>
               </Card>
