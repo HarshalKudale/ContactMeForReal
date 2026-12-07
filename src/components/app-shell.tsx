@@ -1,8 +1,8 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Inbox, LogOut, Mail, MailPlus, Settings, ShieldAlert, ShieldCheck, Star } from "lucide-react";
+import { BarChart3, Bot, Inbox, LogOut, Mail, MailPlus, Plus, Settings, ShieldAlert, ShieldCheck, Star } from "lucide-react";
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
@@ -11,6 +11,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/co
 import { ThemeToggle } from "@/components/theme-toggle";
 import { api, useInboxes, useSession } from "@/lib/api";
 import { hueOf } from "@/lib/message";
+import { useQueues } from "@/lib/queue";
 import { cn } from "@/lib/utils";
 
 export const BRAND = "MailLess";
@@ -22,7 +23,7 @@ const more = [
 
 const titles: [RegExp, string][] = [
   [/^\/mail\/starred/, "Starred"], [/^\/mail\/spam/, "Spam"], [/^\/mail\/inbox\//, "Inbox"], [/^\/mail/, "All inboxes"],
-  [/^\/inboxes\/.+/, "Inbox settings"], [/^\/insights/, "Insights"], [/^\/settings/, "Account settings"],
+  [/^\/agents/, "Agent inbox"], [/^\/inboxes\/.+/, "Inbox settings"], [/^\/insights/, "Insights"], [/^\/settings/, "Account settings"],
 ];
 
 /** A count at the right edge of a sidebar row. Bold for unread, quiet for plain totals. */
@@ -37,6 +38,39 @@ const INBOX_HUES = [25, 150, 250, 330, 85, 200, 290, 5];
 /** The little colour dot that tells inboxes apart, the way labels do in a mail client. */
 export function InboxDot({ id, paused, className }: { id: string; paused?: boolean; className?: string }) {
   return <span className={cn("size-2.5 shrink-0 rounded-full", className)} style={{ background: paused ? "var(--muted-foreground)" : `oklch(0.7 0.15 ${INBOX_HUES[hueOf(id) % INBOX_HUES.length]})`, opacity: paused ? 0.4 : 1 }} />;
+}
+
+/** Queues that agents claim work from. Separate from the form and webhook inboxes above. */
+function AgentInboxes() {
+  const queues = useQueues().data?.inboxes ?? [];
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>Agent inboxes</SidebarGroupLabel>
+      <SidebarGroupAction asChild title="New agent inbox">
+        <NavLink to="/agents?new=1"><Plus /><span className="sr-only">New agent inbox</span></NavLink>
+      </SidebarGroupAction>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {queues.map((q) => (
+            <SidebarMenuItem key={q.id}>
+              <NavLink to={`/agents/${q.id}`}>
+                {({ isActive }) => (
+                  <SidebarMenuButton isActive={isActive} tooltip={q.name} asChild>
+                    <span><Bot /><span className="flex-1 truncate">{q.name}</span><Count n={q.unread_count} unread /></span>
+                  </SidebarMenuButton>
+                )}
+              </NavLink>
+            </SidebarMenuItem>
+          ))}
+          {queues.length === 0 && (
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild tooltip="Agent inboxes"><NavLink to="/agents"><Bot /><span className="text-muted-foreground">Set up a queue</span></NavLink></SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
 }
 
 function AppSidebar() {
@@ -111,6 +145,7 @@ function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        <AgentInboxes />
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -154,7 +189,8 @@ export function AppShell() {
   const { pathname } = useLocation();
   const title = titles.find(([re]) => re.test(pathname))?.[1] ?? "";
   // The mail view fills the window like a mail client; every other page is a normal scrolling page.
-  const mail = pathname.startsWith("/mail");
+  const agents = pathname.startsWith("/agents");
+  const mail = pathname.startsWith("/mail") || agents;
   return (
     <SidebarProvider>
       <AppSidebar />
@@ -164,7 +200,9 @@ export function AppShell() {
           <Separator orientation="vertical" className="mr-2 h-4" />
           <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
           <div className="ml-auto flex items-center gap-1">
-            <Button asChild size="sm"><NavLink to="/inboxes/new"><MailPlus /> New inbox</NavLink></Button>
+            {agents
+              ? <Button asChild size="sm"><NavLink to="/agents?new=1"><Plus /> New agent inbox</NavLink></Button>
+              : <Button asChild size="sm"><NavLink to="/inboxes/new"><MailPlus /> New inbox</NavLink></Button>}
             <ThemeToggle />
           </div>
         </header>

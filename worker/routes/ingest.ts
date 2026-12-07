@@ -26,7 +26,7 @@ function wantsJson(c: Ctx): boolean {
   return ct.includes("application/json") || accept.includes("application/json") || !accept.includes("text/html");
 }
 
-function page(title: string, message: string, ok: boolean): string {
+export function page(title: string, message: string, ok: boolean): string {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f6f6;color:#111}

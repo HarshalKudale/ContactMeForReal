@@ -11,6 +11,7 @@ import {
 } from "../queue";
 import { hit } from "../ratelimit";
 import { adminUserId } from "../users";
+import { page } from "./ingest";
 
 /**
  * The agent inbox over REST: anything POSTs a message, agents claim it, work on it, then ack or nack it.
@@ -306,6 +307,9 @@ inboxRoutes.post("/:inboxId/messages", async (c) => {
     title: c.req.header("X-Title"),
     source: c.req.header("X-Source"),
   });
+  // A plain HTML <form> navigates to the answer, so the visitor gets a page rather than JSON.
+  const accept = (c.req.header("accept") ?? "").toLowerCase();
+  if (contentType === "form" && accept.includes("text/html")) return c.html(page("Thanks!", "Your message has been sent.", true), 201);
   return c.json({ ok: true, id: message.id, title: message.title }, 201);
 });
 

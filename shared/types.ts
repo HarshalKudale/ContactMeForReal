@@ -264,3 +264,47 @@ export interface ResendDomain {
   status: string;
   verified: boolean;
 }
+
+// ---- agent inboxes --------------------------------------------------------------------------
+
+export type QueueStatus = "unread" | "claimed" | "done" | "failed";
+
+export interface AgentInbox {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  default_lease_seconds: number;
+  created_at: number;
+  forward_url: string | null;
+  forward_events: string[];
+  forward_secret_set: boolean;
+  forward_last_status: "ok" | "failed" | null;
+  forward_last_error: string | null;
+  forward_last_at: number | null;
+}
+
+export interface AgentMessage {
+  id: string;
+  inbox_id: string;
+  source: string | null;
+  title: string | null;
+  content_type: "json" | "markdown" | "form" | "text";
+  payload: string;
+  status: QueueStatus;
+  claimed_by: string | null;
+  claim_expires_at: number | null;
+  attempts: number;
+  result: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AgentReply {
+  id: string;
+  message_id: string;
+  sender_type: "human" | "agent";
+  sender_name: string;
+  body: string;
+  created_at: number;
+}

@@ -9,6 +9,7 @@ import InboxWizard from "@/pages/inbox-wizard";
 import InboxSettings from "@/pages/inbox-settings";
 import Insights from "@/pages/insights";
 import SettingsPage from "@/pages/settings";
+import AgentsPage from "@/pages/agents";
 
 function Splash() {
   return <div className="grid min-h-svh place-items-center"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div>;
@@ -48,6 +49,8 @@ export default function App() {
         <Route path="/mail/spam" element={<MailPage />} />
         <Route path="/mail/inbox/:inboxId" element={<MailPage />} />
         <Route path="/inboxes/:id" element={<InboxSettings />} />
+        <Route path="/agents" element={<AgentsPage />} />
+        <Route path="/agents/:inboxId" element={<AgentsPage />} />
         <Route path="/insights" element={<Insights />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -9,8 +9,14 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const res = await fetch(`/api/admin${path}`, {
+type Init = { method?: string; body?: unknown };
+
+/** The dashboard's own API. */
+export const api = <T,>(path: string, init: Init = {}) => request<T>(`/api/admin${path}`, init);
+
+/** Any API on this origin, with the session cookie; errors become `ApiError`. */
+export async function request<T>(url: string, init: Init = {}): Promise<T> {
+  const res = await fetch(url, {
     method: init.method ?? "GET",
     headers: init.body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
