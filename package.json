@@ -1,5 +1,5 @@
 {
-  "name": "contactmeforreal",
+  "name": "mailless",
   "version": "0.1.0",
   "description": "MailLess: inboxes for forms, webhooks and agents on Cloudflare Workers. D1 storage, a dashboard, REST and MCP, optional email and chat alerts.",
   "private": true,

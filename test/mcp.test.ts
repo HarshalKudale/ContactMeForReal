@@ -77,7 +77,7 @@ describe("mcp transport", () => {
 
   it("refuses no key, an ingest key, a revoked master key, another origin and GET", async () => {
     expect((await rpc(null, "tools/list")).status).toBe(401);
-    expect((await rpc("cmfr_wrong", "tools/list")).status).toBe(401);
+    expect((await rpc("ml_wrong", "tools/list")).status).toBe(401);
     expect((await rpc(a.ingest, "tools/list")).status).toBe(403);
     expect((await rpc(a.agent, "tools/list", {}, { Origin: "https://evil.test" })).status).toBe(403);
     expect((await http("/mcp", { method: "GET", headers: { Authorization: `Bearer ${a.agent}` } })).status).toBe(405);

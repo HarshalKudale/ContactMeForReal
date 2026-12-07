@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-const DEFAULT_REPO = "https://github.com/HarshalKudale/ContactMeForReal";
+const DEFAULT_REPO = "https://github.com/HarshalKudale/mailless";
 /** Never copied from the template, never deleted from your copy. */
 const KEEP = [".git", ".github", "node_modules", "dist", ".wrangler", ".dev.vars"];
 const MARKER = ".upstream-commit";
@@ -81,7 +81,7 @@ if (!dryRun && !flag("--force") && git(root, "status", "--porcelain")) {
 }
 
 // ---- fetch the latest template -----------------------------------------------------------------
-const tmp = mkdtempSync(join(tmpdir(), "cmfr-update-"));
+const tmp = mkdtempSync(join(tmpdir(), "mailless-update-"));
 const src = join(tmp, "src");
 try {
   say(`Fetching the latest version from ${repo}${branch ? ` (${branch})` : ""}…`);
@@ -147,7 +147,7 @@ try {
   say("\nDone. Kept your Worker name and database.");
   say("\nNext:");
   say("  1. Review:   git diff");
-  say("  2. Publish:  git add -A && git commit -m \"Update ContactMeForReal\" && git push");
+  say("  2. Publish:  git add -A && git commit -m \"Update MailLess\" && git push");
   say("Pushing rebuilds your Worker. Your database stays yours; read “Updating” in the README for changes that remove data.");
   say("Anything you edited yourself in these files was replaced; `git diff` shows it, and `git checkout -- <file>` brings it back.");
 } finally {

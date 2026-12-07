@@ -108,7 +108,7 @@ test("connect: every way in works as written, at any time", async ({ page }) => 
   await open("MCP", "49-connect-mcp-later");
   expect(await value("Master key")).toBe(master);
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
-  expect(stored).not.toContain("cmfr_");
+  for (const secret of [key, master]) expect(stored).not.toContain(secret);
 
   // ---- phone and dark ----
   await page.emulateMedia({ colorScheme: "dark" });

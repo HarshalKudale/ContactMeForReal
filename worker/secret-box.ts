@@ -18,6 +18,7 @@ let keyCache: { id: string; key: CryptoKey } | null = null;
 async function deriveKey(env: Env): Promise<CryptoKey> {
   const secret = await getInstanceSecret(env);
   if (keyCache?.id === secret) return keyCache.key;
+  // The label keeps the project's old initials: changing it would make every stored secret unreadable.
   const raw = await hmac(secret, "cmfr-secret-box:v2");
   const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
   keyCache = { id: secret, key };

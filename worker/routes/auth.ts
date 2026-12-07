@@ -168,7 +168,7 @@ authRoutes.get("/master-key", requireUser, async (c) => {
 
 authRoutes.post("/master-key", requireUser, async (c) => {
   const id = c.get("user").id;
-  const key = `cmfr_${randomToken(32)}`;
+  const key = `ml_${randomToken(32)}`;
   await c.env.DB.prepare("UPDATE users SET master_key_hash = ?, master_key_sealed = ? WHERE id = ?")
     .bind(await sha256Hex(key), await seal(c.env, key, `key:${id}:master`), id)
     .run();

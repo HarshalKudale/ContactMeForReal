@@ -6,7 +6,7 @@
 Anything that can POST to a URL lands in your own Cloudflare account. You read it in a dashboard, agents claim it over REST or MCP,
 and email or chat alerts are optional.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/ContactMeForReal)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/HarshalKudale/mailless)
 
 <img src="docs/board-light.png" alt="A MailLess inbox as a board" width="49%"> <img src="docs/board-dark.png" alt="The same board in dark mode" width="49%">
 
@@ -186,7 +186,7 @@ One quick retry on a server error, no redirects, no queue of missed deliveries (
 ### Deploy from your terminal
 
 ```bash
-git clone https://github.com/HarshalKudale/ContactMeForReal && cd ContactMeForReal
+git clone https://github.com/HarshalKudale/mailless && cd mailless
 npm install
 npx wrangler login
 npm run build && npm run deploy      # creates the D1 database on the first deploy
@@ -233,7 +233,7 @@ git add -A && git commit -m "Update MailLess" && git push
 
 Pushing rebuilds your Worker, usually within a minute.
 
-- **First time on an older copy:** if `npm run update` says the command doesn't exist, run this once instead, from your project folder: `curl -fsSL https://raw.githubusercontent.com/HarshalKudale/ContactMeForReal/main/scripts/update.mjs | node -`
+- **First time on an older copy:** if `npm run update` says the command doesn't exist, run this once instead, from your project folder: `curl -fsSL https://raw.githubusercontent.com/HarshalKudale/mailless/main/scripts/update.mjs | node -`
 - **See what would change first:** `npm run update -- --dry-run`
 - **Your own edits:** files from the template are replaced by the latest version, and files that no longer exist upstream are removed. `git diff` shows exactly what changed, and `git checkout -- <file>` puts a file back. Keep customisations small, or in files the template doesn't have.
 - **What it never touches:** `.github/`, `.dev.vars`, `node_modules`, and your Worker name and database in `wrangler.jsonc`.

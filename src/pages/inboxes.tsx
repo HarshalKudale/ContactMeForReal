@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { countLabel, leaseLabel, PAGE_SIZE, QUEUE_KEYS, queueMessagesQuery, STATUS_ORDER, useAllCounts, useNow, useQueue, useQueues, type QueueListItem } from "@/lib/queue";
 import type { Message, QueueStatus } from "@shared/types";
 
-const VIEW_KEY = "cmfr-view";
+const VIEW_KEY = "mailless-view";
 const TAB_LABEL: Record<QueueStatus, string> = { unread: "Unread", claimed: "Claimed", failed: "Failed", done: "Done" };
 
 type SetParams = (changes: Record<string, string | null>) => void;

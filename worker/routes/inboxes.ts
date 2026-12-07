@@ -61,7 +61,7 @@ const PER_VISITOR_PER_MINUTE = 20;
 
 const deferOf = (c: Ctx) => (work: Promise<unknown>) => c.executionCtx.waitUntil(work);
 
-const newKey = () => `cmfr_${randomToken(32)}`;
+const newKey = () => `ml_${randomToken(32)}`;
 
 type KeyKind = "ingest" | "agent";
 const sealKey = (env: Env, inboxId: string, which: KeyKind, key: string) => seal(env, key, `key:${inboxId}:${which}`);
