@@ -37,6 +37,7 @@ curl -X POST https://YOUR-WORKER.workers.dev/v1/send/INBOX_ID \
 - No fields are required for a server inbox. A `title` (or `subject`) becomes the subject, `message` / `body` / `text` / `report` / `summary` the text, and everything else is listed under it. Nested objects are kept as indented JSON.
 - Limits: 64 KiB per request, 50 top-level fields.
 - Bodies are shown as plain text, not rendered Markdown.
+- If agents need to **take work from** an inbox, not just report to it, use an [agent inbox](#agent-inboxes).
 
 ### Senders that can't set an `Authorization` header
 
@@ -53,6 +54,66 @@ Three ways in, for a server inbox (all under **Connect**):
 - **GitHub:** Settings → Webhooks → Payload URL = the inbox address, content type **application/json**, Secret = the one MailLess generated. GitHub's signature has no timestamp, so a captured request could be replayed.
 - **Standard Webhooks:** the sender sends `webhook-id`, `webhook-timestamp` and `webhook-signature` (`v1,<base64>`); requests older than 5 minutes are refused. Paste the `whsec_…` secret your provider gave you, or let MailLess generate one.
 - Stripe's own signature format isn't supported yet.
+
+## Agent inboxes
+
+A second kind of inbox, in its own sidebar section: a **queue** that forms, scripts and agents post to, and that agents **claim** work from. Each message moves through `unread` → `claimed` → `done` or `failed`, and carries a thread of replies. In the dashboard you see it as an **Inbox** list or as a four-column **Board** (drag a card, or use its menu).
+
+Create one with **+** next to *Agent inboxes*. You get two keys, shown once:
+
+| Key | Can | Where it may go |
+| --- | --- | --- |
+| **Ingest key** | Post messages, nothing else | `Authorization` header, or `?key=` in a URL or public HTML form |
+| **Agent key** | Post, read, claim, ack, reply | `Authorization` header only |
+
+*Settings → Connect* has ready snippets and replaces a leaked key.
+
+### REST
+
+```bash
+BASE=https://YOUR-WORKER.workers.dev/api
+# send: application/json, application/x-www-form-urlencoded, text/markdown or text/plain
+curl -X POST $BASE/inboxes/INBOX_ID/messages -H "Authorization: Bearer INGEST_KEY" \
+  -H "Content-Type: application/json" -H "X-Source: ci" -d '{"title":"Build failed","job":42}'
+# take the oldest available message (204 when there is none)
+curl -X POST $BASE/inboxes/INBOX_ID/claim -H "Authorization: Bearer AGENT_KEY" -d '{"worker_id":"agent-1","lease_seconds":300}'
+# finish it, or give it back (requeue: false marks it failed)
+curl -X POST $BASE/messages/MESSAGE_ID/ack  -H "Authorization: Bearer AGENT_KEY" -d '{"worker_id":"agent-1","result":"Fixed"}'
+curl -X POST $BASE/messages/MESSAGE_ID/nack -H "Authorization: Bearer AGENT_KEY" -d '{"worker_id":"agent-1","requeue":true,"reason":"busy"}'
+# reply on the thread; "reopen": true puts a finished message back in the queue
+curl -X POST $BASE/messages/MESSAGE_ID/replies -H "Authorization: Bearer AGENT_KEY" -d '{"sender_name":"agent-1","body":"Done in **abc123**"}'
+# look without claiming
+curl "$BASE/inboxes/INBOX_ID/messages?status=unread&limit=50" -H "Authorization: Bearer AGENT_KEY"
+curl $BASE/messages/MESSAGE_ID -H "Authorization: Bearer AGENT_KEY"
+```
+
+- A claim is a **lease**. If it runs out, the next `claim` may hand the message to someone else.
+- **Always send `worker_id` with `ack` and `nack`.** Without it, a worker whose lease ran out can still finish a message that another one has since claimed.
+- Moving a card to *In progress* by hand holds it with no expiry until you move it again.
+- There is no retry limit: a message that is always requeued keeps coming back. Watch `attempts`.
+
+### MCP
+
+The endpoint is `https://YOUR-WORKER.workers.dev/mcp` (Streamable HTTP). Use an inbox's agent key for that one inbox, or create a **master key** (*Settings → Connect*) for all of them.
+
+```json
+{ "mcpServers": { "mailless": { "type": "http", "url": "https://YOUR-WORKER.workers.dev/mcp", "headers": { "Authorization": "Bearer KEY" } } } }
+```
+
+Tools: `list_inboxes`, `list_messages`, `get_message`, `claim_next_message`, `reply_to_message`, `ack_message`, `nack_message`, `send_message`.
+
+Message text comes from whoever posted it. The server tells clients to treat it as data, but that is advice to a model, not a guarantee: be careful which tools you give an agent that reads from a public form.
+
+### Webhooks (push)
+
+Under *Settings → Webhook*, an inbox can `POST` `{ event, inbox_id, message, reply? }` to an `https` address on `message.created` and/or `message.replied`. With a signing secret, check it like this:
+
+```js
+const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(`${headers["x-inbox-timestamp"]}.${rawBody}`).digest("hex");
+// compare with headers["x-inbox-signature"] in constant time, and refuse timestamps older than a few minutes
+```
+
+One quick retry on a server error, no redirects, no queue of missed deliveries (poll or claim to catch up). The last result is shown in the settings. An agent that subscribes to replies should skip its own (`reply.sender_name`).
 
 ## Kinds of inbox
 
@@ -136,6 +197,19 @@ Turn it on per inbox, under *Inbox settings → Forward → Email*. Choose who s
 A forward never blocks a message. The visitor is told "sent" once the message is in the inbox; the email goes out afterwards, and if it fails the message shows a *copy failed* note with the reason and a **Try again** button.
 
 **Your own domain.** After deploying, add a custom domain to the Worker in the Cloudflare dashboard (Workers → your Worker → Settings → Domains & Routes). Snippets switch to the new address automatically. You can also try putting it in the deploy command field when deploying: `npm run deploy -- --domain forms.example.com` (needs a domain in your Cloudflare account; not verified against the deploy form).
+
+### Deploy from your terminal
+
+```bash
+git clone https://github.com/HarshalKudale/ContactMeForReal && cd ContactMeForReal
+npm install
+npx wrangler login
+npm run build && npm run deploy      # creates the D1 database on the first deploy
+```
+
+Then open the Worker URL and choose a password. Tables are created and upgraded by the Worker itself.
+
+The instance is **self-hosted** (`APP_MODE=selfhosted`, the default): one admin, and `/api/auth/register` answers 403. A multi-user `cloud` mode is not built. `ADMIN_EMAIL` (optional) only labels the admin's record; sign-in is still the dashboard password or Cloudflare Access.
 
 ## Upgrading from ContactMeForReal
 
@@ -225,13 +299,15 @@ Public form endpoints can't be made "secret" — anything in a browser can be co
 | **Forwarded copies: From = your domain, submitter in Reply-To** | DMARC failures / spoofing | both |
 | **Verified recipients (Workers Free)** | Forwarding copies to an address you don't control: Cloudflare only sends to addresses whose owner clicked its verification link | both |
 
-Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a first-password-wins setup (an unclaimed instance has no token and can't act on anything), login throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes). Message text is only ever shown as plain text in the dashboard.
+Dashboard: salted PBKDF2 password hash in D1, HMAC-signed `HttpOnly; Secure; SameSite=Strict` session bound to that hash (changing the password logs everyone else out), a first-password-wins setup (an unclaimed instance has no token and can't act on anything), login throttling, same-origin check on writes, strict CSP. IP addresses are stored only as a salted HMAC. Rate-limited and unauthenticated requests are not stored (they'd amplify an attack into D1 writes). Form and webhook messages are only ever shown as plain text. In agent inboxes, Markdown is formatted without ever producing HTML: only `http(s)` links, and images become links, so opening a message fetches nothing.
 
 ### Gate the dashboard with Zero Trust
 
 1. Zero Trust → Access → Applications → **Self-hosted**, add your Worker's hostname with an *Allow* policy for you. Copy the **AUD tag**.
 2. Add a second application for `YOUR-WORKER.workers.dev/v1` with a **Bypass** policy, so your forms keep working.
 3. In the Worker's *Settings → Variables and Secrets*, add the variables `ACCESS_TEAM_DOMAIN` (e.g. `acme.cloudflareaccess.com`) and `ACCESS_AUD`. They survive redeploys (`keep_vars`).
+
+If you use [agent inboxes](#agent-inboxes), agents also need to get past Access: add **Bypass** applications for `/api/inboxes`, `/api/messages` and `/mcp`. Those paths check their own keys, and the dashboard's requests to them are verified with your Access cookie. (This combination has not been tried against a live Access setup.)
 
 When both are set the Worker verifies the Access JWT's signature, issuer, audience and expiry on every admin request, and password login is disabled.
 
@@ -251,6 +327,7 @@ Run it from your project folder (it uses the database in `wrangler.jsonc`). Your
 npm install
 npm run dev                       # Worker :8787 (local D1, simulated email) + dashboard :5173
 npm test && npm run check
+npm run e2e                       # browser tests against a throwaway local Worker (first: npx playwright install chromium)
 ```
 
 Open <http://localhost:5173>. The first screen asks you to pick a password, and you're in. The local database lives in `.wrangler/state` and creates its own tables on first request; delete that folder to start fresh.
@@ -271,5 +348,6 @@ migrations/  D1 schema v1 (later versions are in worker/schema.ts: they have to 
 - Cloudflare's per-zone burst limits still apply to forwarded email.
 - The Workers Free plan allows 10 ms CPU/request; the code avoids heavy hashing for that reason (hence the modest PBKDF2 cost on the password hash, 20,000 iterations).
 - Attachments/file uploads are intentionally ignored.
+- Agent inboxes: 64 KiB per message, 60 posts a minute per key, lists show the newest 100 per status. Their messages are **not** removed by the retention setting; delete the inbox to clear them. No real-time stream: claim on a schedule or use a webhook.
 
 MIT licensed.
