@@ -46,6 +46,12 @@ test("connect: every way in works as written, at any time", async ({ page }) => 
   await expect(visitor.getByRole("heading", { name: "Thanks!" })).toBeVisible();
   await visitor.close();
 
+  // a website added here is saved at once
+  const allowed = async () => (await (await request.get(`/api/inboxes/${inboxUrl.split("/").pop()}`)).json()).inbox.allowed_origins;
+  await main.getByLabel("Your website").fill("https://example.com");
+  await main.getByLabel("Your website").press("Enter");
+  await expect.poll(allowed).toEqual(["https://example.com"]);
+
   // ---- code: run the curl command in a shell ----
   await open("From your code", "43-connect-code");
   expect(execFileSync("sh", ["-c", await code(0)]).toString()).toContain('"ok":true');

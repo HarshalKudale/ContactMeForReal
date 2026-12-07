@@ -238,7 +238,7 @@ describe("cloud: invite only", () => {
 
     const box = `/api/inboxes/${a.inbox.id}`;
     const attempts: [string, string, unknown?][] = [
-      ["GET", box], ["PATCH", box, { name: "mine now" }], ["DELETE", box], ["POST", `${box}/rotate-key`, { which: "agent" }],
+      ["GET", box], ["PATCH", box, { name: "mine now" }], ["DELETE", box], ["POST", `${box}/rotate-key`, { which: "agent" }], ["GET", `${box}/keys`],
       ["GET", `${box}/messages`], ["POST", `${box}/claim`, { worker_id: "w" }],
       ["GET", msg], ["PATCH", msg, { status: "done" }], ["POST", `${msg}/ack`, {}], ["POST", `${msg}/nack`, { requeue: true }],
       ["POST", `${msg}/replies`, { body: "hi", sender_name: "x" }],

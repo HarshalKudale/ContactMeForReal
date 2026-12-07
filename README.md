@@ -164,7 +164,7 @@ Message text comes from whoever posted it. The server tells clients to treat it 
 
 ### Webhooks (push)
 
-Under *Settings → Webhook*, an inbox can `POST` `{ event, inbox_id, message, reply? }` to an `https` address on `message.created` and/or `message.replied`. With a signing secret, check it like this:
+Under *Settings → Outgoing webhook*, an inbox can `POST` `{ event, inbox_id, message, reply? }` to an `https` address on `message.created` and/or `message.replied`. With a signing secret, check it like this:
 
 ```js
 const expected = "sha256=" + crypto.createHmac("sha256", SECRET).update(`${headers["x-inbox-timestamp"]}.${rawBody}`).digest("hex");
